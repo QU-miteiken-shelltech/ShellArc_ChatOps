@@ -1,0 +1,504 @@
+"""ダイアログ類 (ログイン / チャンネル作成 / カテゴリー作成 / ロール管理)。"""
+
+from __future__ import annotations
+
+import re
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import (
+    QCheckBox, QColorDialog, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
+    QListWidget, QListWidgetItem, QPushButton, QSpinBox, QStackedWidget, QTabWidget, QVBoxLayout,
+    QWidget,
+)
+
+from chat.config import POWER_ADMIN, POWER_DEFAULT, POWER_MODERATOR, SERVER_NAME
+from chat.models import MemberInfo, Role, RoleSet, SpaceStructure
+
+
+def _label(text: str, name: str = "FieldLabel") -> QLabel:
+    lab = QLabel(text)
+    lab.setObjectName(name)
+    return lab
+
+
+def _buttons(ok_text: str, ok_slot, cancel_slot) -> tuple[QHBoxLayout, QPushButton]:
+    row = QHBoxLayout()
+    row.addStretch(1)
+    cancel = QPushButton("キャンセル")
+    cancel.setObjectName("Link")
+    cancel.setStyleSheet("color:#dbdee1; padding:8px 16px;")
+    cancel.clicked.connect(cancel_slot)
+    ok = QPushButton(ok_text)
+    ok.setObjectName("Primary")
+    ok.setDefault(True)
+    ok.clicked.connect(ok_slot)
+    row.addWidget(cancel)
+    row.addWidget(ok)
+    return row, ok
+
+
+# =============================================================================
+# ログイン
+# =============================================================================
+class LoginDialog(QDialog):
+    """matrix.org へのログイン画面 (Discord のログインカード風)。"""
+
+    login_password = Signal(str, str, str)   # user, password, space_ref
+    login_token = Signal(str, str)           # token, space_ref
+
+    def __init__(self, last_space: str = "", parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("ChatOps — ログイン")
+        self.setMinimumWidth(480)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(32, 32, 32, 32)
+        lay.setSpacing(8)
+
+        title = _label("おかえりなさい！", "DialogTitle")
+        title.setAlignment(Qt.AlignCenter)
+        sub = _label(f"{SERVER_NAME} のアカウントでログインしてください", "DialogSub")
+        sub.setAlignment(Qt.AlignCenter)
+        lay.addWidget(title)
+        lay.addWidget(sub)
+        lay.addSpacing(12)
+
+        self.mode = QComboBox()
+        self.mode.addItems(["ユーザー名とパスワード", "アクセストークン"])
+        self.mode.currentIndexChanged.connect(lambda i: self.stack.setCurrentIndex(i))
+        lay.addWidget(_label("ログイン方法"))
+        lay.addWidget(self.mode)
+
+        self.stack = QStackedWidget()
+        pw = QWidget()
+        pl = QVBoxLayout(pw)
+        pl.setContentsMargins(0, 8, 0, 0)
+        self.user = QLineEdit()
+        self.user.setPlaceholderText(f"例: alice または @alice:{SERVER_NAME}")
+        self.password = QLineEdit()
+        self.password.setEchoMode(QLineEdit.Password)
+        pl.addWidget(_label("ユーザー名 *"))
+        pl.addWidget(self.user)
+        pl.addWidget(_label("パスワード *"))
+        pl.addWidget(self.password)
+        tk = QWidget()
+        tl = QVBoxLayout(tk)
+        tl.setContentsMargins(0, 8, 0, 0)
+        self.token = QLineEdit()
+        self.token.setEchoMode(QLineEdit.Password)
+        self.token.setPlaceholderText("syt_...")
+        hint = _label("Element の 設定 → ヘルプと概要 → アクセストークン からコピーできます。\n"
+                      "パスワードログインが使えない場合 (SSO アカウントなど) に利用してください。", "DialogSub")
+        hint.setWordWrap(True)
+        tl.addWidget(_label("アクセストークン *"))
+        tl.addWidget(self.token)
+        tl.addWidget(hint)
+        self.stack.addWidget(pw)
+        self.stack.addWidget(tk)
+        lay.addWidget(self.stack)
+
+        self.space = QLineEdit(last_space)
+        self.space.setPlaceholderText("#myserver:matrix.org または !roomid:matrix.org (空欄可)")
+        space_hint = _label("参加する「サーバー」(Matrix Space)。空欄なら前回のもの、"
+                            "それも無ければ初回のみ自動で 1 つ作成します。", "DialogSub")
+        space_hint.setWordWrap(True)
+        lay.addWidget(_label("サーバー (Space)"))
+        lay.addWidget(self.space)
+        lay.addWidget(space_hint)
+
+        self.status = QLabel("")
+        self.status.setWordWrap(True)
+        self.status.setStyleSheet("color:#f23f43;")
+        lay.addWidget(self.status)
+
+        self.button = QPushButton("ログイン")
+        self.button.setObjectName("Primary")
+        self.button.setDefault(True)
+        self.button.setMinimumHeight(44)
+        self.button.clicked.connect(self._go)
+        lay.addWidget(self.button)
+        self.password.returnPressed.connect(self._go)
+        self.token.returnPressed.connect(self._go)
+
+    def _go(self) -> None:
+        space = self.space.text().strip()
+        if self.mode.currentIndex() == 0:
+            u, p = self.user.text().strip(), self.password.text()
+            if not u or not p:
+                self.set_error("ユーザー名とパスワードを入力してください")
+                return
+            self.set_busy(True)
+            self.login_password.emit(u, p, space)
+        else:
+            t = self.token.text().strip()
+            if not t:
+                self.set_error("アクセストークンを入力してください")
+                return
+            self.set_busy(True)
+            self.login_token.emit(t, space)
+
+    def set_busy(self, busy: bool) -> None:
+        self.button.setEnabled(not busy)
+        self.button.setText("ログイン中…" if busy else "ログイン")
+        if busy:
+            self.status.setText("")
+
+    def set_error(self, text: str) -> None:
+        self.set_busy(False)
+        self.status.setText(text)
+
+
+# =============================================================================
+# チャンネル / カテゴリー作成
+# =============================================================================
+def normalize_channel_name(name: str) -> str:
+    """Discord 同様: 前後空白除去・空白をハイフンに・英字は小文字化。"""
+    name = re.sub(r"\s+", "-", name.strip())
+    return name.lower()[:100]
+
+
+class CreateChannelDialog(QDialog):
+    def __init__(self, structure: SpaceStructure, category_id: str | None, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("チャンネルを作成")
+        self.setMinimumWidth(460)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(24, 24, 24, 16)
+        lay.setSpacing(8)
+        lay.addWidget(_label("チャンネルを作成", "DialogTitle"))
+        cat_name = next((c.name for c in structure.categories if c.room_id == category_id), None)
+        lay.addWidget(_label(f"{cat_name} 内に作成" if cat_name else "テキストチャンネル", "DialogSub"))
+        lay.addSpacing(8)
+
+        lay.addWidget(_label("カテゴリー"))
+        self.category = QComboBox()
+        self.category.addItem("(カテゴリーなし)", None)
+        for c in structure.categories:
+            self.category.addItem(c.name, c.room_id)
+        idx = self.category.findData(category_id)
+        self.category.setCurrentIndex(max(idx, 0))
+        lay.addWidget(self.category)
+
+        lay.addWidget(_label("チャンネル名"))
+        row = QHBoxLayout()
+        hash_ = QLabel("#")
+        hash_.setStyleSheet("color:#949ba4; font-size:20px;")
+        self.name = QLineEdit()
+        self.name.setPlaceholderText("新しいチャンネル")
+        row.addWidget(hash_)
+        row.addWidget(self.name, 1)
+        lay.addLayout(row)
+        self.preview = _label("", "DialogSub")
+        lay.addWidget(self.preview)
+
+        lay.addWidget(_label("トピック (任意)"))
+        self.topic = QLineEdit()
+        lay.addWidget(self.topic)
+        lay.addSpacing(12)
+        btns, self.ok = _buttons("チャンネルを作成", self.accept, self.reject)
+        lay.addLayout(btns)
+        self.name.textChanged.connect(self._update)
+        self._update()
+
+    def _update(self) -> None:
+        n = normalize_channel_name(self.name.text())
+        self.ok.setEnabled(bool(n))
+        self.preview.setText(f"作成されるチャンネル: #{n}" if n else "")
+
+    def values(self) -> tuple[str, str, str | None]:
+        return normalize_channel_name(self.name.text()), self.topic.text().strip(), self.category.currentData()
+
+
+class CreateCategoryDialog(QDialog):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("カテゴリーを作成")
+        self.setMinimumWidth(420)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(24, 24, 24, 16)
+        lay.setSpacing(8)
+        lay.addWidget(_label("カテゴリーを作成", "DialogTitle"))
+        lay.addSpacing(8)
+        lay.addWidget(_label("カテゴリー名"))
+        self.name = QLineEdit()
+        self.name.setPlaceholderText("新しいカテゴリー")
+        lay.addWidget(self.name)
+        lay.addSpacing(12)
+        btns, self.ok = _buttons("カテゴリーを作成", self.accept, self.reject)
+        lay.addLayout(btns)
+        self.name.textChanged.connect(lambda t: self.ok.setEnabled(bool(t.strip())))
+        self.ok.setEnabled(False)
+
+    def value(self) -> str:
+        return self.name.text().strip()
+
+
+# =============================================================================
+# ロール管理
+# =============================================================================
+_PRESETS = [("一般メンバー (0)", POWER_DEFAULT), ("モデレーター (50)", POWER_MODERATOR),
+            ("管理者 (100)", POWER_ADMIN), ("カスタム", None)]
+
+
+class RoleManagerDialog(QDialog):
+    """ロールの作成・編集・削除・並べ替え・メンバーへの割り当て。
+
+    保存すると Space の state `org.chatops.roles` が更新され、
+    割り当てに応じて各チャンネルの Power Level も更新されます。
+    """
+
+    def __init__(self, roles: RoleSet, members: list[MemberInfo], my_user_id: str, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("ロールの管理")
+        self.resize(780, 540)
+        self.roles = roles.copy()
+        self.members = members
+        self.my_user_id = my_user_id
+        self._current: Role | None = None
+        self._loading = False
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(20, 20, 20, 16)
+        root.addWidget(_label("ロール", "DialogTitle"))
+        root.addWidget(_label("ロールでメンバーの名前の色・メンション・権限 (Power Level) を管理します。"
+                              "上にあるロールほど優先され、名前の色に使われます。", "DialogSub"))
+        body = QHBoxLayout()
+        root.addLayout(body, 1)
+
+        # ---- 左: ロール一覧 ----
+        left = QVBoxLayout()
+        self.list = QListWidget()
+        self.list.setFixedWidth(220)
+        self.list.currentRowChanged.connect(self._select)
+        add = QPushButton("＋ ロールを作成")
+        add.setObjectName("Primary")
+        add.clicked.connect(self._add_role)
+        move = QHBoxLayout()
+        up, down = QPushButton("▲"), QPushButton("▼")
+        up.setToolTip("優先順位を上げる")
+        down.setToolTip("優先順位を下げる")
+        up.clicked.connect(lambda: self._move(-1))
+        down.clicked.connect(lambda: self._move(1))
+        move.addWidget(up)
+        move.addWidget(down)
+        left.addWidget(add)
+        left.addWidget(self.list, 1)
+        left.addLayout(move)
+        body.addLayout(left)
+
+        # ---- 右: 編集 ----
+        self.editor = QTabWidget()
+        disp = QWidget()
+        dl = QVBoxLayout(disp)
+        dl.addWidget(_label("ロール名 *"))
+        self.name = QLineEdit()
+        self.name.textEdited.connect(self._on_name)
+        dl.addWidget(self.name)
+        dl.addWidget(_label("ロールの色"))
+        crow = QHBoxLayout()
+        self.color_btn = QPushButton()
+        self.color_btn.setFixedSize(64, 32)
+        self.color_btn.clicked.connect(self._pick_color)
+        self.color_text = QLabel()
+        crow.addWidget(self.color_btn)
+        crow.addWidget(self.color_text)
+        crow.addStretch(1)
+        dl.addLayout(crow)
+        self.mentionable = QCheckBox("誰でもこのロールを @メンション できるようにする")
+        self.mentionable.toggled.connect(self._on_mentionable)
+        dl.addWidget(self.mentionable)
+        dl.addWidget(_label("権限 (Matrix Power Level)"))
+        prow = QHBoxLayout()
+        self.preset = QComboBox()
+        for label, _ in _PRESETS:
+            self.preset.addItem(label)
+        self.preset.currentIndexChanged.connect(self._on_preset)
+        self.power = QSpinBox()
+        self.power.setRange(0, 100)
+        self.power.valueChanged.connect(self._on_power)
+        prow.addWidget(self.preset, 1)
+        prow.addWidget(self.power)
+        dl.addLayout(prow)
+        phint = _label("50 以上: チャンネル/カテゴリー作成・メッセージ削除・ロール管理が可能\n"
+                       "100: 管理者 (すべての権限)\n"
+                       "※ 自分自身の権限と、自分以上の権限を持つ人は変更されません。", "DialogSub")
+        phint.setWordWrap(True)
+        dl.addWidget(phint)
+        dl.addStretch(1)
+        self.delete_btn = QPushButton("ロールを削除")
+        self.delete_btn.setObjectName("Danger")
+        self.delete_btn.clicked.connect(self._delete_role)
+        dl.addWidget(self.delete_btn, 0, Qt.AlignLeft)
+        self.editor.addTab(disp, "表示・権限")
+
+        mem = QWidget()
+        ml = QVBoxLayout(mem)
+        self.member_filter = QLineEdit()
+        self.member_filter.setPlaceholderText("メンバーを検索")
+        self.member_filter.textChanged.connect(self._filter_members)
+        self.member_list = QListWidget()
+        self.member_list.itemChanged.connect(self._on_member_toggled)
+        ml.addWidget(self.member_filter)
+        ml.addWidget(self.member_list, 1)
+        self.editor.addTab(mem, "メンバーの管理")
+        body.addWidget(self.editor, 1)
+
+        self.empty = QLabel("左の「＋ ロールを作成」からロールを追加してください")
+        self.empty.setAlignment(Qt.AlignCenter)
+        self.empty.setStyleSheet("color:#949ba4;")
+        body.addWidget(self.empty, 1)
+
+        line = QFrame()
+        line.setFixedHeight(1)
+        line.setStyleSheet("background:#1e1f22;")
+        root.addWidget(line)
+        btns, _ = _buttons("変更を保存", self.accept, self.reject)
+        root.addLayout(btns)
+
+        self._refresh_list()
+        if self.roles.roles:
+            self.list.setCurrentRow(0)
+        else:
+            self._select(-1)
+
+    # ---- 一覧 ----
+    def _refresh_list(self, keep: int | None = None) -> None:
+        self.list.blockSignals(True)
+        self.list.clear()
+        for r in self.roles.roles:
+            n = len(self.roles.users_with_role(r.role_id))
+            it = QListWidgetItem(f"●  {r.name}   ({n})")
+            it.setForeground(QColor(r.color))
+            self.list.addItem(it)
+        self.list.blockSignals(False)
+        if keep is not None and 0 <= keep < self.list.count():
+            self.list.setCurrentRow(keep)
+
+    def _update_item(self, row: int) -> None:
+        """一覧を作り直さずに 1 行だけ更新する (名前入力中のカーソル位置を保つため)。"""
+        it = self.list.item(row)
+        if it is None or not (0 <= row < len(self.roles.roles)):
+            return
+        r = self.roles.roles[row]
+        it.setText(f"●  {r.name}   ({len(self.roles.users_with_role(r.role_id))})")
+        it.setForeground(QColor(r.color))
+
+    def _select(self, row: int) -> None:
+        has = 0 <= row < len(self.roles.roles)
+        self.editor.setVisible(has)
+        self.empty.setVisible(not has)
+        if not has:
+            self._current = None
+            return
+        self._current = self.roles.roles[row]
+        r = self._current
+        self._loading = True
+        self.name.setText(r.name)
+        self._set_color(r.color)
+        self.mentionable.setChecked(r.mentionable)
+        self.power.setValue(r.power_level)
+        idx = next((i for i, (_, v) in enumerate(_PRESETS) if v == r.power_level), len(_PRESETS) - 1)
+        self.preset.setCurrentIndex(idx)
+        self._loading = False
+        self._fill_members()
+
+    def _add_role(self) -> None:
+        r = Role(role_id=Role.new_id(), name="新しいロール", color="#99aab5", power_level=0)
+        self.roles.roles.append(r)
+        self._refresh_list(len(self.roles.roles) - 1)
+        self.name.setFocus()
+        self.name.selectAll()
+
+    def _delete_role(self) -> None:
+        if self._current is None:
+            return
+        rid = self._current.role_id
+        self.roles.roles = [r for r in self.roles.roles if r.role_id != rid]
+        for uid in list(self.roles.assignments):
+            self.roles.assignments[uid] = [x for x in self.roles.assignments[uid] if x != rid]
+            if not self.roles.assignments[uid]:
+                del self.roles.assignments[uid]
+        self._refresh_list(0)
+        if not self.roles.roles:
+            self._select(-1)
+
+    def _move(self, d: int) -> None:
+        row = self.list.currentRow()
+        new = row + d
+        if not (0 <= row < len(self.roles.roles)) or not (0 <= new < len(self.roles.roles)):
+            return
+        rs = self.roles.roles
+        rs[row], rs[new] = rs[new], rs[row]
+        self._refresh_list(new)
+
+    # ---- 編集 ----
+    def _on_name(self, text: str) -> None:
+        if self._current is not None and text.strip():
+            self._current.name = text.strip()
+            self._update_item(self.list.currentRow())
+
+    def _set_color(self, color: str) -> None:
+        self.color_btn.setStyleSheet(f"background:{color}; border-radius:4px;")
+        self.color_text.setText(color)
+
+    def _pick_color(self) -> None:
+        if self._current is None:
+            return
+        c = QColorDialog.getColor(QColor(self._current.color), self, "ロールの色")
+        if c.isValid():
+            self._current.color = c.name()
+            self._set_color(c.name())
+            self._update_item(self.list.currentRow())
+
+    def _on_mentionable(self, on: bool) -> None:
+        if self._current is not None and not self._loading:
+            self._current.mentionable = on
+
+    def _on_preset(self, idx: int) -> None:
+        if self._loading:
+            return
+        v = _PRESETS[idx][1]
+        if v is not None:
+            self.power.setValue(v)
+
+    def _on_power(self, v: int) -> None:
+        if self._current is not None and not self._loading:
+            self._current.power_level = v
+
+    # ---- メンバー ----
+    def _fill_members(self) -> None:
+        self.member_list.blockSignals(True)
+        self.member_list.clear()
+        if self._current is not None:
+            for m in self.members:
+                it = QListWidgetItem(f"{m.display_name}    {m.user_id}" + ("  (あなた)" if m.user_id == self.my_user_id else ""))
+                it.setData(Qt.UserRole, m.user_id)
+                it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
+                has = self._current.role_id in self.roles.assignments.get(m.user_id, [])
+                it.setCheckState(Qt.Checked if has else Qt.Unchecked)
+                self.member_list.addItem(it)
+        self.member_list.blockSignals(False)
+        self._filter_members(self.member_filter.text())
+
+    def _filter_members(self, q: str) -> None:
+        q = q.lower()
+        for i in range(self.member_list.count()):
+            it = self.member_list.item(i)
+            it.setHidden(bool(q) and q not in it.text().lower())
+
+    def _on_member_toggled(self, it: QListWidgetItem) -> None:
+        if self._current is None:
+            return
+        uid = it.data(Qt.UserRole)
+        rid = self._current.role_id
+        lst = self.roles.assignments.setdefault(uid, [])
+        if it.checkState() == Qt.Checked and rid not in lst:
+            lst.append(rid)
+        elif it.checkState() != Qt.Checked and rid in lst:
+            lst.remove(rid)
+        if not lst:
+            self.roles.assignments.pop(uid, None)
+        self._update_item(self.list.currentRow())
+
+    def result_roles(self) -> RoleSet:
+        return self.roles
