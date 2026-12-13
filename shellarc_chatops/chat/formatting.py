@@ -18,6 +18,12 @@ from urllib.parse import unquote
 
 from .models import ChatMessage, RoleSet
 
+def normalize_channel_name(name: str) -> str:
+    """Discord 同様: 前後空白除去・空白をハイフンに・英字は小文字化。"""
+    name = re.sub(r"\s+", "-", name.strip())
+    return name.lower()[:100]
+
+
 # ---- 表示スタイル (Discord ダークテーマ準拠) -----------------------------------
 MENTION_STYLE = "background-color:#3c4270; color:#c9cdfb; font-weight:600;"
 MENTION_ME_STYLE = "background-color:#5a4a1e; color:#f0d58c; font-weight:600;"

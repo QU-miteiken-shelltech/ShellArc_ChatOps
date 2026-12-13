@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
-import re
+import sys
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QCheckBox, QColorDialog, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
-    QListWidget, QListWidgetItem, QPushButton, QSpinBox, QStackedWidget, QTabWidget, QVBoxLayout,
+    QListWidget, QListWidgetItem, QPlainTextEdit, QPushButton, QSpinBox, QStackedWidget, QTabWidget, QVBoxLayout,
     QWidget,
 )
 
+from ..chat.bulk_script import BulkScriptError, ChannelSpec, run_script
 from ..chat.config import POWER_ADMIN, POWER_DEFAULT, POWER_MODERATOR, SERVER_NAME
+from ..chat.formatting import normalize_channel_name
 from ..chat.models import MemberInfo, Role, RoleSet, SpaceStructure
 
 from .styles import APP_QSS
@@ -161,12 +163,6 @@ class LoginPage(QWidget):
 # =============================================================================
 # チャンネル / カテゴリー作成
 # =============================================================================
-def normalize_channel_name(name: str) -> str:
-    """Discord 同様: 前後空白除去・空白をハイフンに・英字は小文字化。"""
-    name = re.sub(r"\s+", "-", name.strip())
-    return name.lower()[:100]
-
-
 class CreateChannelDialog(QDialog):
     def __init__(self, structure: SpaceStructure, category_id: str | None, parent=None):
         super().__init__(parent)
@@ -228,6 +224,129 @@ class CreateChannelDialog(QDialog):
         """(名前, トピック, カテゴリー ID, channel_pivot)"""
         return (normalize_channel_name(self.name.text()), self.topic.text().strip(),
                 self.category.currentData(), self.pivot.text().strip())
+
+
+class _CodeEdit(QPlainTextEdit):
+    """Tab で空白 4 つ、Enter で字下げを引き継ぐ入力欄。"""
+
+    def keyPressEvent(self, e):
+        if e.key() == Qt.Key_Tab:
+            self.insertPlainText("    ")
+        elif e.key() in (Qt.Key_Return, Qt.Key_Enter):
+            cur = self.textCursor()
+            line = cur.block().text()[:cur.positionInBlock()]
+            indent = line[:len(line) - len(line.lstrip())]
+            self.insertPlainText("\n" + indent + ("    " if line.rstrip().endswith(":") else ""))
+        else:
+            super().keyPressEvent(e)
+
+
+class BulkCreateDialog(QDialog):
+    """Python でチャンネルを一括作成する。実行結果を確認してから作成する。"""
+
+    SAMPLE = '''for i in range(1, 101):
+    make_channel(display=f"channel{i}", pivot=f"pivot_{i}")
+'''
+
+    def __init__(self, structure: SpaceStructure, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Python で一括作成")
+        self.resize(680, 620)
+        self._structure = structure
+        self._items: list[tuple[str, str, str | None, str]] = []
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(24, 24, 24, 16)
+        lay.setSpacing(8)
+        lay.addWidget(_label("Python で一括作成", "DialogTitle"))
+        hint = _label('make_channel(display, pivot="", topic="", category=None) を呼んだ分だけ作成します。'
+                      "category には既存のカテゴリー名を指定できます。\n"
+                      "※ 入力したコードはこの PC でそのまま実行されます。信頼できないコードを貼り付けないでください。",
+                      "DialogSub")
+        hint.setWordWrap(True)
+        lay.addWidget(hint)
+
+        lay.addWidget(_label("カテゴリー (category を省略したとき)"))
+        self.category = QComboBox()
+        self.category.addItem("(カテゴリーなし)", None)
+        for c in structure.categories:
+            self.category.addItem(c.name, c.room_id)
+        self.category.currentIndexChanged.connect(self._invalidate)
+        lay.addWidget(self.category)
+
+        self.code = _CodeEdit(self.SAMPLE)
+        mono = {"darwin": "Menlo", "win32": "Consolas"}.get(sys.platform, "monospace")
+        self.code.setStyleSheet("QPlainTextEdit { background:#1e1f22; border:none; border-radius:4px;"
+                                f" padding:8px; font-family:'{mono}'; font-size:13px; }}")
+        self.code.textChanged.connect(self._invalidate)
+        lay.addWidget(self.code, 3)
+
+        row = QHBoxLayout()
+        self.status = QLabel()
+        self.status.setWordWrap(True)
+        self.status.setTextFormat(Qt.PlainText)
+        self.run = QPushButton("実行して確認")
+        self.run.setAutoDefault(False)
+        self.run.clicked.connect(self._run)
+        row.addWidget(self.status, 1)
+        row.addWidget(self.run, 0, Qt.AlignTop)
+        lay.addLayout(row)
+        self.preview = QListWidget()
+        lay.addWidget(self.preview, 2)
+        btns, self.ok = _buttons("作成", self.accept, self.reject)
+        lay.addLayout(btns)
+        self._invalidate()
+
+    def _set_status(self, text: str, color: str = "#949ba4") -> None:
+        self.status.setText(text)
+        self.status.setStyleSheet(f"color:{color};")
+
+    def _invalidate(self, *_args) -> None:
+        """コードを変えたら、もう一度確認するまで作成できないようにする。"""
+        self._items = []
+        self.preview.clear()
+        self.ok.setText("作成")
+        self.ok.setEnabled(False)
+        self._set_status("「実行して確認」を押すと、作成されるチャンネルを表示します (まだ作成されません)。")
+
+    def _resolve(self, spec: ChannelSpec) -> str | None:
+        if spec.category is None:
+            return self.category.currentData()
+        for c in self._structure.categories:
+            if c.name == spec.category:
+                return c.room_id
+        raise BulkScriptError(f"カテゴリー「{spec.category}」がありません")
+
+    def _run(self) -> None:
+        self._invalidate()
+        try:
+            specs = run_script(self.code.toPlainText())
+            items = [(s.name, s.topic, self._resolve(s), s.pivot) for s in specs]
+        except BulkScriptError as e:
+            self._set_status(str(e), "#f23f43")
+            return
+        names = {c.room_id: c.name for c in self._structure.categories}
+        used = {(ch.category_id, ch.name) for ch in self._structure.all_channels()}
+        dup = 0
+        for name, _topic, cat, pivot in items:
+            is_dup = (cat, name) in used
+            used.add((cat, name))
+            dup += is_dup
+            it = QListWidgetItem(("⚠ " if is_dup else "") + f"{names.get(cat, '(カテゴリーなし)')} / #{name}"
+                                 + (f"    pivot: {pivot}" if pivot else ""))
+            if is_dup:
+                it.setForeground(QColor("#f0b232"))
+            self.preview.addItem(it)
+        self._items = items
+        self.ok.setText(f"{len(items)} 件を作成")
+        self.ok.setEnabled(True)
+        if dup:
+            self._set_status(f"{len(items)} 件のうち {dup} 件は、同じ場所に同じ名前のチャンネルがあります (⚠)。", "#f0b232")
+        else:
+            self._set_status(f"{len(items)} 件を作成します。内容を確認してください。")
+
+    def values(self) -> list[tuple[str, str, str | None, str]]:
+        """[(名前, トピック, カテゴリー ID, channel_pivot), ...]"""
+        return self._items
 
 
 class ChannelPivotDialog(QDialog):

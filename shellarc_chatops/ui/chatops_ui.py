@@ -37,7 +37,9 @@ from ..chat.timeline_store import TimelineStore
 
 from .channel_view import ChannelView
 from .chat_area import ChatArea
-from .dialogs import ChannelPivotDialog, CreateCategoryDialog, CreateChannelDialog, RoleManagerDialog
+from .dialogs import (
+    BulkCreateDialog, ChannelPivotDialog, CreateCategoryDialog, CreateChannelDialog, RoleManagerDialog,
+)
 from .emoji_picker import EmojiPicker
 from .msg_type_bar import MessageTypeBar
 from .styles import APP_QSS
@@ -175,6 +177,10 @@ class ChatOpsUi(QWidget):
         cv.channel_selected.connect(self.open_channel)
         cv.create_channel_requested.connect(self._create_channel)
         cv.create_category_requested.connect(self._create_category)
+        cv.bulk_create_requested.connect(self._bulk_create)
+        cv.bulk_cancel_requested.connect(b.cancel_bulk)
+        b.bulk_running.connect(cv.set_bulk_running)
+        b.bulk_finished.connect(self._on_bulk_finished)
         cv.pivot_edit_requested.connect(self._edit_pivot)
         cv.manage_roles_requested.connect(self._manage_roles)
         cv.refresh_requested.connect(b.request_refresh)
@@ -375,6 +381,21 @@ class ChatOpsUi(QWidget):
         dlg = CreateCategoryDialog(self.chat_pane)
         if dlg.exec():
             self.backend.create_category(dlg.value())
+
+    def _bulk_create(self) -> None:
+        if self.structure is None:
+            return
+        dlg = BulkCreateDialog(self.structure, self.chat_pane)
+        if dlg.exec() and dlg.values():
+            self.backend.create_channels(dlg.values())
+
+    def _on_bulk_finished(self, done: int, total: int, error: str) -> None:
+        if error:
+            self._on_error(f"一括作成を途中で止めました ({done} / {total} 件作成済み)。{error}")
+        elif self.current_room:
+            text = f"{done} 件のチャンネルを作成しました。" if done == total \
+                else f"一括作成を中止しました ({done} / {total} 件作成済み)。"
+            self.override.post_system(text, level="success" if done == total else "warning")
 
     def _edit_pivot(self, room_id: str) -> None:
         ch = self.structure.find_channel(room_id) if self.structure else None

@@ -145,3 +145,23 @@ def test_edit_pivot_from_channel_menu(make, monkeypatch):
         edit().trigger()
     assert shown == ["b"] * 3 and calls == [("!c1:x", "new"), ("!c1:x", "")]
     assert w.channel_pivot == "a"               # 開いているチャンネルは切り替わらない
+
+
+def test_bulk_dialog_requires_preview(make):
+    from shellarc_chatops.chat.models import CategoryInfo
+    from shellarc_chatops.ui.dialogs import BulkCreateDialog
+    make()
+    st = SpaceStructure("!s:x", "S", uncategorized=[ChannelInfo("!a:x", "channel1")],
+                        categories=[CategoryInfo("!cat:x", "開発")])
+    d = BulkCreateDialog(st)
+    assert not d.ok.isEnabled()
+    d.run.click()
+    assert d.ok.isEnabled() and len(d.values()) == 100 and "1 件は" in d.status.text()
+    assert d.values()[1] == ("channel2", "", None, "pivot_2")
+    d.code.setPlainText("make_channel('x', category='開発')")
+    assert not d.ok.isEnabled() and d.values() == []
+    d.run.click()
+    assert d.values() == [("x", "", "!cat:x", "")]
+    d.code.setPlainText("make_channel('x', category='無い')")
+    d.run.click()
+    assert not d.ok.isEnabled() and "無い" in d.status.text()

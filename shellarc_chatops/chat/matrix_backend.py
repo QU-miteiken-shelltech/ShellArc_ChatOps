@@ -77,6 +77,8 @@ class MatrixBackend(QObject):
     # ---- 構造 ----
     structure_changed = Signal(object)          # SpaceStructure
     channel_pivot_changed = Signal(str)         # room_id
+    bulk_running = Signal(bool)                 # 一括作成の開始 / 終了
+    bulk_finished = Signal(int, int, str)       # 作成数, 予定数, error ("" なら正常終了か中止)
     roles_changed = Signal(object)              # RoleSet
     members_changed = Signal(str, object)       # room_id, list[MemberInfo]
     unread_changed = Signal(str, int, int)      # room_id, notifications, highlights
@@ -113,6 +115,8 @@ class MatrixBackend(QObject):
         self._pivots: dict[str, str] = {}       # room_id -> channel_pivot (同期で受け取った値)
         self._pivot_lock = asyncio.Lock()
         self._closed = False
+        self._bulk_active = False
+        self._bulk_cancel = False
         self._sync_task: asyncio.Task | None = None
         self._refresh_handle: asyncio.TimerHandle | None = None
         self._running = False
@@ -493,6 +497,40 @@ class MatrixBackend(QObject):
             await SpaceService(self).create_channel(name, topic, category_id, channel_pivot)
             await self.refresh_structure()
         self.submit(_do(), "チャンネルの作成")
+
+    def create_channels(self, items: list[tuple[str, str, str | None, str]]) -> None:
+        """(名前, トピック, カテゴリー ID, channel_pivot) を順に作成する。失敗したらそこで止める。"""
+        from .space_service import SpaceService
+        if self._bulk_active:
+            return
+        self._bulk_active, self._bulk_cancel = True, False
+        self.bulk_running.emit(True)
+
+        async def _do():
+            client, done, error = self.client, 0, ""
+            try:
+                for i, (name, topic, category_id, pivot) in enumerate(items, 1):
+                    if self._bulk_cancel or self.client is not client:
+                        break
+                    self.status.emit(f"チャンネルを作成中… {i} / {len(items)}  #{name}")
+                    await SpaceService(self).create_channel(name, topic, category_id, pivot)
+                    done += 1
+            except Exception as e:  # noqa: BLE001
+                traceback.print_exc()
+                error = f"#{name}: {e}"
+            finally:
+                self._bulk_active = False
+                self.bulk_running.emit(False)
+            if client is None or self.client is not client:
+                return      # 作成中にログアウトした
+            self.status.emit("")
+            self.bulk_finished.emit(done, len(items), error)
+            await self.refresh_structure()
+        self.submit(_do(), "チャンネルの一括作成")
+
+    def cancel_bulk(self) -> None:
+        """作成中の 1 件が終わったところで止める。"""
+        self._bulk_cancel = True
 
     def create_category(self, name: str) -> None:
         from .space_service import SpaceService

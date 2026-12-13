@@ -80,6 +80,8 @@ class ChannelView(QFrame):
     channel_selected = Signal(str)
     create_channel_requested = Signal(object)     # category_id | None
     create_category_requested = Signal()
+    bulk_create_requested = Signal()
+    bulk_cancel_requested = Signal()
     pivot_edit_requested = Signal(str)            # room_id
     manage_roles_requested = Signal()
     refresh_requested = Signal()
@@ -111,6 +113,9 @@ class ChannelView(QFrame):
         self.header.setCursor(Qt.PointingHandCursor)
         self._menu = QMenu(self)
         self.act_channel = self._menu.addAction("＃  チャンネルを作成", lambda: self.create_channel_requested.emit(None))
+        self.act_bulk = self._menu.addAction("🐍  Python で一括作成", lambda: self.bulk_create_requested.emit())
+        self.act_bulk_cancel = self._menu.addAction("✕  一括作成を中止", lambda: self.bulk_cancel_requested.emit())
+        self.act_bulk_cancel.setVisible(False)
         self.act_category = self._menu.addAction("📁  カテゴリーを作成", lambda: self.create_category_requested.emit())
         self.act_roles = self._menu.addAction("🛡  ロールの管理", lambda: self.manage_roles_requested.emit())
         self._menu.addSeparator()
@@ -176,9 +181,14 @@ class ChannelView(QFrame):
         self.header.setToolTip(st.topic or st.name)
         can_manage = st.my_power_level >= POWER_MODERATOR
         self.act_channel.setEnabled(can_manage)
+        self.act_bulk.setEnabled(can_manage)
         self.act_category.setEnabled(can_manage)
         self.act_roles.setEnabled(can_manage)
         self._rebuild(can_manage)
+
+    def set_bulk_running(self, running: bool) -> None:
+        self.act_bulk.setVisible(not running)
+        self.act_bulk_cancel.setVisible(running)
 
     def set_current(self, room_id: str | None) -> None:
         self.current_room = room_id
