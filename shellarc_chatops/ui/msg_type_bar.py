@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
     QPushButton, QToolButton, QVBoxLayout, QWidget,
 )
 
-from chat.models import ChatMessage, MemberInfo, MentionTarget, RoleSet
+from ..chat.models import ChatMessage, MemberInfo, MentionTarget, RoleSet
 
 from .common import clear_layout
 from .emoji_picker import EmojiPicker
@@ -346,7 +346,8 @@ class MessageTypeBar(QFrame):
 
     def _ensure_popup(self) -> MentionPopup:
         if self._popup is None:
-            self._popup = MentionPopup(self.window())
+            # 利用側アプリのウィンドウではなく、チャット画面の中に重ねる
+            self._popup = MentionPopup(self.parentWidget())
             self._popup.chosen.connect(self._insert_mention)
         return self._popup
 
@@ -356,8 +357,8 @@ class MessageTypeBar(QFrame):
         width = self.edit.width() + 60
         p.setFixedWidth(width)
         p.adjustSize()
-        top_left = self.edit.mapTo(self.window(), QPoint(-40, 0))
-        p.move(top_left.x(), top_left.y() - p.height() - 8)
+        top_left = self.edit.mapTo(self.parentWidget(), QPoint(-40, 0))
+        p.move(max(top_left.x(), 0), max(top_left.y() - p.height() - 8, 0))
         p.show()
         p.raise_()
         self.edit.popup_active = True

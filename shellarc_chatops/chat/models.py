@@ -124,6 +124,7 @@ class ChannelInfo:
     order: str | None = None
     joined: bool = False
     encrypted: bool = False
+    channel_pivot: str = ""     # 利用側アプリが意味を決める文字列 ("" = 未設定)
 
 
 @dataclass
@@ -154,6 +155,11 @@ class SpaceStructure:
             if ch.room_id == room_id:
                 return ch
         return None
+
+    def find_channel_by_pivot(self, pivot: str) -> ChannelInfo | None:
+        if not pivot:
+            return None
+        return next((ch for ch in self.all_channels() if ch.channel_pivot == pivot), None)
 
     def all_room_ids(self) -> set[str]:
         ids = {self.space_id}

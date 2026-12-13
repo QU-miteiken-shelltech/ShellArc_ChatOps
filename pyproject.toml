@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "shellarc-chatops"
+version = "0.1.0"
+description = "PySide6 アプリに埋め込める Discord 風 Matrix チャットウィジェット"
+readme = "README.md"
+requires-python = ">=3.13"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+dependencies = [
+    "PySide6>=6.8",
+    "matrix-nio>=0.25",
+    "aiohttp>=3.9",
+    "certifi>=2024.2.2",
+]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[tool.setuptools.packages.find]
+include = ["shellarc_chatops*"]
+
+[tool.setuptools.package-data]
+shellarc_chatops = ["py.typed"]

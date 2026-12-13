@@ -42,7 +42,7 @@ APP_QSS = f"""
     font-size: 14px;
     color: {TEXT_NORMAL};
 }}
-QWidget#ChatOpsUi, QWidget#ChatCenter {{ background: {BG_PRIMARY}; }}
+QWidget#LoginPage, QWidget#ChatCenter {{ background: {BG_PRIMARY}; }}
 QToolTip {{
     background: #111214; color: {TEXT_NORMAL}; border: none; padding: 6px 8px; border-radius: 4px;
 }}

@@ -18,9 +18,9 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from chat.formatting import MessageRenderer
-from chat.media_cache import MediaCache
-from chat.models import Attachment, ChatMessage, SendState
+from ..chat.formatting import MessageRenderer
+from ..chat.media_cache import MediaCache
+from ..chat.models import Attachment, ChatMessage, SendState
 
 from .common import Avatar, ClickableLabel, FlowLayout, clear_layout, format_clock, format_date_divider, format_size, format_timestamp
 from .emoji_picker import QUICK_REACTIONS

@@ -1,0 +1,89 @@
+"""ChatOpsWidget (公開 API) のテスト。サーバーには接続せず、バックエンドの通知を直接流します。"""
+
+import os
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+pytest.importorskip("PySide6.QtWidgets")
+
+from PySide6.QtWidgets import QApplication, QLabel  # noqa: E402
+
+from shellarc_chatops import ChatOpsWidget  # noqa: E402
+from shellarc_chatops.chat import session_store  # noqa: E402
+from shellarc_chatops.chat.models import ChannelInfo, SpaceStructure  # noqa: E402
+
+
+@pytest.fixture
+def make(tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(session_store, "CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(session_store, "SESSION_FILE", tmp_path / "session.json")
+    made = []
+
+    def _make(**kw):
+        w = ChatOpsWidget(**kw)
+        monkeypatch.setattr(w._backend, "submit", lambda coro, what="": coro.close())
+        made.append(w)
+        return w
+    yield _make
+    for w in made:
+        w._backend.shutdown()
+    app.processEvents()
+
+
+def _login(w, pivots=("", "")):
+    w._backend.login_succeeded.emit("@me:x", "Me")
+    st = SpaceStructure("!s:x", "S", uncategorized=[
+        ChannelInfo(f"!c{i}:x", f"c{i}", joined=True, channel_pivot=p) for i, p in enumerate(pivots)])
+    w._backend.structure = st
+    w._backend.structure_changed.emit(st)
+    return st
+
+
+def test_pivot_follows_current_channel(make):
+    w = make()
+    got = []
+    w.channel_pivot_changed.connect(got.append)
+    assert w.channel_pivot == "" and not w.set_channel_pivot("x") and not w.open_channel_pivot("x")
+    _login(w, ("a", "b", "b"))
+    assert w.channel_pivot == "a"
+    assert w.open_channel_pivot("b") and w.channel_pivot == "b"
+    w._ui.open_channel("!c2:x")                 # 同じ値のチャンネルへの切り替えでは通知しない
+    assert not w.open_channel_pivot("zzz") and not w.open_channel_pivot("")
+    w._backend._update_pivot("!c2:x", {"channel_pivot": "c"})
+    w._backend._update_pivot("!c0:x", {"channel_pivot": "other"})   # 開いていないチャンネル
+    w._backend._update_pivot("!c2:x", {"channel_pivot": 5})         # 不正な型は未設定扱い
+    assert got == ["a", "b", "c", ""]
+    with pytest.raises(TypeError):
+        w.set_channel_pivot(1)
+
+
+def test_injected_widgets_survive_logout(make):
+    bottom, side = QLabel("bottom"), QLabel("side")
+    w = make(bottom_widget=bottom, side_widget=side)
+    w.show()
+    assert not bottom.isVisible()               # ログイン画面には出さない
+    for _ in range(2):
+        _login(w, ("a",))
+        assert bottom.isVisible() and side.isVisible()
+        w._backend.logged_out.emit()
+        QApplication.sendPostedEvents(None, 52)  # DeferredDelete
+        assert not bottom.isVisible() and w.channel_pivot == ""
+    _login(w)
+    new = QLabel("new")
+    w.set_side_widget(new)
+    QApplication.processEvents()
+    assert w.side_widget() is new and new.isVisible() and side.parent() is None
+    w.set_side_widget(None)
+    assert w.side_widget() is None and not w._side.isVisible()
+
+
+def test_chat_style_does_not_leak_into_injected_widgets(make):
+    label = QLabel("x")
+    font, color = label.font().pixelSize(), label.palette().windowText().color()
+    w = make(side_widget=label)
+    w.show()
+    _login(w)
+    label.ensurePolished()
+    assert label.font().pixelSize() == font and label.palette().windowText().color() == color

@@ -1,21 +1,66 @@
-# ChatOps — Discord 風 Matrix クライアント
+# ShellArc ChatOps — 組み込み用 Matrix チャットウィジェット
 
-Python 3.13 / PySide6 / **matrix-nio** で作った、Discord に似せた Matrix クライアントです。
-接続先は **matrix.org 公式サーバー** 固定です (`chat/config.py` の `HOMESERVER`)。
+Discord に似せた Matrix クライアントを、1 つの `QWidget` として PySide6 アプリに組み込めるライブラリです。
+Python 3.13 以上 / PySide6 / **matrix-nio**。接続先は **matrix.org 公式サーバー** 固定です。
 
-## セットアップ
+## インストール
 
 ```bash
-python3.13 -m venv .venv
-source .venv/bin/activate          # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-python main.py
+pip install git+https://github.com/QU-miteiken-shelltech/ShellArc_ChatOps.git
 ```
 
-テスト (Qt / サーバー不要の部分):
+## 使い方
+
+```python
+from shellarc_chatops import ChatOpsWidget
+
+chat = ChatOpsWidget(bottom_widget=MyWorkBar(), side_widget=MySideBar())
+main_window.setCentralWidget(chat)
+
+chat.channel_pivot_changed.connect(on_pivot)   # on_pivot(pivot: str)
+chat.set_channel_pivot("project-42")           # 開いているチャンネルに設定
+chat.open_channel_pivot("project-42")          # その値のチャンネルを開く
+```
+
+`QApplication` を作ったあとに生成してください。ログイン画面もこのウィジェットの中に表示されます。
+
+| API | 内容 |
+|---|---|
+| `channel_pivot` (読み取り専用) | 開いているチャンネルの値。未設定・未ログインなら `""` |
+| `channel_pivot_changed(str)` | 上の値が変わったときのシグナル (チャンネル切り替え・書き換え・ログアウト)。短時間の連続変更は最新の値にまとまることがある |
+| `set_channel_pivot(value) -> bool` | 開いているチャンネルの値を書き換える。`""` で未設定に戻す。チャンネルを開いていなければ `False` |
+| `open_channel_pivot(value) -> bool` | その値を持つチャンネルを開く。見つからなければ `False`。重複時は一覧の最も上 |
+| `bottom_widget()` / `set_bottom_widget(w)` | 入力欄の下のウィジェット。`None` で外す |
+| `side_widget()` / `set_side_widget(w)` | 右サイドのウィジェット。`None` で外す |
+
+公開 API はこれだけです。`shellarc_chatops.chat` / `shellarc_chatops.ui` は内部実装で、予告なく変わります。
+
+### channel_pivot
+
+チャンネルごとに 1 つ持つ文字列で、**ライブラリと利用側アプリがやり取りする唯一のデータ**です。
+値の意味は利用側が決めます (プロジェクト ID など)。ライブラリは解釈しません。
+
+- Matrix ルームの state `org.chatops.channel_pivot` に保存され、**そのチャンネルの参加者全員に共有**されます。
+  暗号化されないので、秘密の情報は入れないでください。
+- 書き換えには通常 Power Level 50 以上 (モデレーター) が必要です。失敗した場合はチャット画面に表示されます。
+- `set_channel_pivot` はサーバー経由で反映されます。反映されると `channel_pivot_changed` が届きます。
+
+### 注入したウィジェット
+
+- `ChatOpsWidget` の子になり、一緒に破棄されます。差し替えで外した方は削除されません。
+- ログイン画面では表示されません。ログアウトしても破棄されず、再ログイン後にまた表示されます。
+- チャット画面のスタイルは適用されません。見た目は利用側で決めてください。
+- サイドの幅と下の高さは、注入したウィジェットのサイズ指定に従います。
+
+組み込み例: [`examples/host_app.py`](examples/host_app.py)
+
+## 開発・単体起動
 
 ```bash
-pip install pytest
+python3.13 -m venv .venv && source .venv/bin/activate
+pip install -e ".[test]"
+python -m shellarc_chatops        # 単体のチャットアプリとして起動
+python examples/host_app.py       # 組み込み例
 python -m pytest tests
 ```
 
@@ -38,27 +83,12 @@ python -m pytest tests
 ## ファイル構成
 
 ```
-main.py                  起動・ログイン画面とメイン画面の切り替え
-ui/
-  chatops_ui.py          class ChatOpsUi(QWidget)  … 全部品を配置し、バックエンドと配線
-  channel_view.py        class ChannelView         … 左のチャンネル一覧サイドバー
-  channel_chip.py        class ChannelChip         … 一覧の各チャンネル (クリックで開く)
-  chat_area.py           class ChatArea            … メインのチャットエリア (別名 CharArea)
-  msg_widget.py          class MessageWidget       … 1 メッセージの表示ボックス
-  msg_type_bar.py        class MessageTypeBar      … 入力欄
-  msk_workbar.py         class MskWorkBar          … 入力欄の真下 (空・ご自身で実装)
-  msk_sidebar.py         class MskSideBar          … 右サイド (空・ご自身で実装)
-  dialogs.py             ログイン / チャンネル作成 / カテゴリー作成 / ロール管理
-  emoji_picker.py        絵文字ピッカー
-  common.py, styles.py   共通部品・Discord 風テーマ
-chat/
-  send_handler.py        class ChatOpSendHandler   … 送信後の処理
-  chat_override.py       class ChatOpChatOverride  … ローカル専用フェイクメッセージ
-  matrix_backend.py      nio クライアント・同期ループ・送受信
-  space_service.py       サーバー/カテゴリー/チャンネル ⇔ Matrix Space
-  role_service.py        ロール保存と Power Level 反映
-  timeline_store.py      チャンネルごとのメッセージ保持
-  event_parser.py, mention.py, formatting.py, media_cache.py, models.py, config.py, session_store.py
+shellarc_chatops/
+  widget.py              ChatOpsWidget (公開 API)・ログインとチャットの切り替え
+  __main__.py            単体起動
+  ui/                    チャット画面の部品 (chatops_ui.py が全体の配置と配線)
+  chat/                  Matrix 通信・データ管理
+examples/host_app.py     組み込み例
 tests/                   単体テスト
 ```
 
@@ -72,6 +102,7 @@ tests/                   単体テスト
 | ロール | Space の独自 state イベント `org.chatops.roles` + Power Level 同期 | Matrix にロールが無いため。他クライアントでは色やロール名は見えないが、権限 (Power Level) は効く |
 | @ロール メンション | ロール所持者全員を `m.mentions.user_ids` に展開 + `org.chatops.role_mentions` | 他クライアントでも所持者に通知が届く |
 | @everyone | `m.mentions.room = true` | Matrix 標準 |
+| (なし) `channel_pivot` | ルームの独自 state イベント `org.chatops.channel_pivot` | 参加者全員で共有し、どの端末でも同じ値にするため |
 | 返信 / リアクション | `m.in_reply_to` / `m.reaction` | Matrix 標準 (返信フォールバック引用は仕様 v1.13 に従い付けない) |
 
 **どの Space を使うか**: ログイン画面で ID / `#エイリアス` を指定するとそこに参加します。空欄なら
@@ -82,46 +113,10 @@ tests/                   単体テスト
 「所持ロールの最大値」に上書きされます (ロールを外すと 0 に戻ります)。
 自分自身と、自分以上の Power Level を持つ人は変更しません。
 
-## 拡張ポイント
-
-### ChatOpChatOverride (ローカル専用メッセージ)
-
-```python
-ov = ui.override                       # ChatOpsUi が持っているインスタンス
-ov.post_system("デプロイを開始しました", level="info")      # info/success/warning/error
-m = ov.post("ビルド中…", author="CI Bot", tag="BOT")
-ov.edit(m, "ビルド完了 ✅", note=None)                       # 注記を消す
-ov.add_reaction(m, "🎉")
-ov.post_as("@alice:matrix.org", "Alice", "本人っぽく見える表示")  # タグ・注記なし
-ov.remove(m); ov.clear()               # 消去
-```
-サーバーには一切送信されず、アプリを閉じると消えます。
-
-### ChatOpSendHandler (送信フック)
-
-```python
-def pre(out):                          # OutgoingMessage を書き換え / None で送信中止
-    if out.text == "/hello":
-        ui.override.post_system("こんにちは！ (ローカルのみ)")
-        return None
-    return out
-
-def post(out, echo, ok):               # 送信完了 / 失敗後
-    print("sent" if ok else "failed", out.text)
-
-ui.send_handler.pre_send_hooks.append(pre)
-ui.send_handler.post_send_hooks.append(post)
-```
-
-### MskWorkBar / MskSideBar
-`ui/msk_workbar.py` と `ui/msk_sidebar.py` は空の `QWidget` です。`ChatOpsUi` から
-`self.work_bar` / `self.side_bar` として参照できます。サイドバーの幅はご自身のウィジェット次第です。
-
 ## トラブルシューティング
 
 **`CERTIFICATE_VERIFY_FAILED: unable to get local issuer certificate`**
-Python が CA 証明書を見つけられていません。`pip install -r requirements.txt` で `certifi` を
-入れれば解消します (`chat/tls.py` が OS 標準 + certifi の CA を読み込みます)。
+Python が CA 証明書を見つけられていません。`pip install -U certifi` で解消します (`shellarc_chatops/chat/tls.py` が OS 標準 + certifi の CA を読み込みます)。
 macOS の python.org 版なら「/Applications/Python 3.13/Install Certificates.command」の実行でも直ります。
 社内プロキシ等で独自 CA が必要な場合は、環境変数 `CHATOPS_CA_FILE` にその CA ファイルのパスを指定してください。
 

@@ -31,8 +31,8 @@ from PySide6.QtCore import QObject, Signal
 
 from . import session_store
 from .config import (
-    DEVICE_NAME, HISTORY_PAGE_SIZE, HOMESERVER, ROLES_EVENT_TYPE, SYNC_TIMELINE_LIMIT,
-    SYNC_TIMEOUT_MS,
+    CHANNEL_PIVOT_EVENT_TYPE, DEVICE_NAME, HISTORY_PAGE_SIZE, HOMESERVER, ROLES_EVENT_TYPE,
+    SYNC_TIMELINE_LIMIT, SYNC_TIMEOUT_MS,
 )
 from .event_parser import ParseContext, parse_event
 from .tls import ssl_context
@@ -76,6 +76,7 @@ class MatrixBackend(QObject):
     logged_out = Signal()
     # ---- 構造 ----
     structure_changed = Signal(object)          # SpaceStructure
+    channel_pivot_changed = Signal(str)         # room_id
     roles_changed = Signal(object)              # RoleSet
     members_changed = Signal(str, object)       # room_id, list[MemberInfo]
     unread_changed = Signal(str, int, int)      # room_id, notifications, highlights
@@ -108,6 +109,9 @@ class MatrixBackend(QObject):
         self._prev_batch: dict[str, str] = {}
         self._history_tokens: dict[str, str | None] = {}
         self._known_rooms: set[str] = set()
+        self._pivots: dict[str, str] = {}       # room_id -> channel_pivot (同期で受け取った値)
+        self._pivot_lock = asyncio.Lock()
+        self._closed = False
         self._sync_task: asyncio.Task | None = None
         self._refresh_handle: asyncio.TimerHandle | None = None
         self._running = False
@@ -136,6 +140,10 @@ class MatrixBackend(QObject):
         asyncio.run_coroutine_threadsafe(guarded(), self._loop)
 
     def shutdown(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+
         async def _stop():
             self._running = False
             if self._sync_task:
@@ -205,6 +213,7 @@ class MatrixBackend(QObject):
         self._prev_batch.clear()
         self._history_tokens.clear()
         self._known_rooms.clear()
+        self._pivots.clear()
 
     async def _retry_transient(self, func):
         """一時的なエラーの間は待って再試行する。ログアウトされたら打ち切る。"""
@@ -373,6 +382,8 @@ class MatrixBackend(QObject):
                 et = src.get("type")
                 if et == "m.room.member" and src.get("content", {}).get("displayname"):
                     self._names[src.get("state_key", "")] = src["content"]["displayname"]
+                if et == CHANNEL_PIVOT_EVENT_TYPE and src.get("state_key") == "":
+                    self._update_pivot(room_id, src.get("content"))
                 if room_id in watched or room_id == self.space_id:
                     if et in _STRUCTURE_EVENTS:
                         need_refresh = True
@@ -424,8 +435,31 @@ class MatrixBackend(QObject):
         except Exception as e:  # noqa: BLE001
             self.error.emit(f"チャンネル一覧を取得できませんでした: {e}")
             return
+        # 一覧の取得中に届いた変更も反映されるよう、通知の直前に入れる
+        for ch in self.structure.all_channels():
+            ch.channel_pivot = self._pivots.get(ch.room_id, "")
         self.structure_changed.emit(self.structure)
         await self.reload_roles()
+
+    def _update_pivot(self, room_id: str, content: Any) -> None:
+        value = content.get("channel_pivot") if isinstance(content, dict) else None
+        value = value if isinstance(value, str) else ""
+        if self._pivots.get(room_id, "") == value:
+            return
+        self._pivots[room_id] = value
+        ch = self.structure.find_channel(room_id) if self.structure else None
+        if ch is not None:
+            ch.channel_pivot = value
+            self.channel_pivot_changed.emit(room_id)
+
+    def set_channel_pivot(self, room_id: str, value: str) -> None:
+        """サーバーに保存する。画面への反映は同期で戻ってきたときに行う。"""
+        async def _do():
+            assert self.client is not None
+            async with self._pivot_lock:    # 続けて呼ばれても呼び出し順に保存する
+                check(await self.client.room_put_state(
+                    room_id, CHANNEL_PIVOT_EVENT_TYPE, {"channel_pivot": value}, state_key=""))
+        self.submit(_do(), "channel_pivot の保存")
 
     def request_refresh(self) -> None:
         self.submit(self.refresh_structure(), "再読み込み")

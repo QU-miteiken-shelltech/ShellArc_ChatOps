@@ -17,11 +17,11 @@ import html
 from PySide6.QtCore import QPoint, Qt, QTimer, Signal
 from PySide6.QtWidgets import QLabel, QScrollArea, QVBoxLayout, QWidget
 
-from chat.config import GROUP_WINDOW_MS
-from chat.formatting import MessageRenderer
-from chat.media_cache import MediaCache
-from chat.models import ChatMessage, SendState
-from chat.timeline_store import TimelineStore, widget_key
+from ..chat.config import GROUP_WINDOW_MS
+from ..chat.formatting import MessageRenderer
+from ..chat.media_cache import MediaCache
+from ..chat.models import ChatMessage, SendState
+from ..chat.timeline_store import TimelineStore, widget_key
 
 from .common import same_day
 from .msg_widget import MessageWidget
@@ -119,7 +119,7 @@ class ChatArea(QScrollArea):
         self.setUpdatesEnabled(True)
         self._on_history_state(room_id)
         self._pin_bottom = True
-        QTimer.singleShot(0, self.scroll_to_bottom)
+        QTimer.singleShot(0, self, self.scroll_to_bottom)
 
     def set_can_moderate(self, can: bool) -> None:
         self.can_moderate = can

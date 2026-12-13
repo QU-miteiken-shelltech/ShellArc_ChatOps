@@ -3,13 +3,13 @@
 実行: python -m pytest tests
 """
 
-from chat.event_parser import ParseContext, parse_event, strip_reply_fallback
-from chat.formatting import MessageRenderer, markdown_to_html
-from chat.mention import active_mentions, build_text_content
-from chat.models import (
+from shellarc_chatops.chat.event_parser import ParseContext, parse_event, strip_reply_fallback
+from shellarc_chatops.chat.formatting import MessageRenderer, markdown_to_html
+from shellarc_chatops.chat.mention import active_mentions, build_text_content
+from shellarc_chatops.chat.models import (
     ChatMessage, EditEvent, MentionTarget, ReactionEvent, RedactionEvent, Role, RoleSet, SendState,
 )
-from chat.timeline_store import TimelineStore, widget_key
+from shellarc_chatops.chat.timeline_store import TimelineStore, widget_key
 
 ME = "@me:matrix.org"
 ALICE = "@alice:matrix.org"
@@ -184,7 +184,7 @@ def test_store_echo_reaction_redaction_edit_reply():
 
     # 返信先が未取得 → 取得要求 → 提供
     rep = ChatMessage("!r", "$rep", ALICE, "Alice", "re", timestamp=400)
-    from chat.models import ReplyInfo
+    from shellarc_chatops.chat.models import ReplyInfo
     rep.reply_to = ReplyInfo("$gone")
     st.ingest("!r", [rep], live=True)
     assert needed == ["$gone"]
@@ -210,7 +210,7 @@ def test_store_echo_reaction_redaction_edit_reply():
 
 
 def test_override_local_messages():
-    from chat.chat_override import ChatOpChatOverride
+    from shellarc_chatops.chat.chat_override import ChatOpChatOverride
     st = TimelineStore()
     ov = ChatOpChatOverride(st, lambda: "!cur")
     m = ov.post_system("hi", level="warning")
@@ -246,7 +246,7 @@ def test_store_confirm_before_sync_and_failure():
 
 def test_power_v12_creators():
     import asyncio
-    from chat.power import CREATOR_LEVEL, effective_level, room_creators, version_has_creator_power
+    from shellarc_chatops.chat.power import CREATOR_LEVEL, effective_level, room_creators, version_has_creator_power
 
     class _Resp:
         def __init__(self, events):
@@ -286,7 +286,7 @@ def test_parse_tolerates_wrong_types():
 
 
 def test_later_reply_to_fetched_target_is_resolved():
-    from chat.models import ReplyInfo
+    from shellarc_chatops.chat.models import ReplyInfo
     st = TimelineStore()
     for i, target in enumerate((ChatMessage("!r", "$old", BOB, "Bob", "orig", timestamp=0), None)):
         eid = f"$t{i}"

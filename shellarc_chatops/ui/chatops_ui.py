@@ -3,11 +3,11 @@
     ┌──────────────┬────────────────────────────────┬──────────────┐
     │ ChannelView  │ ChannelHeader (# 名前 | トピック)  │              │
     │  (チャンネル  ├────────────────────────────────┤              │
-    │   一覧)       │ ChatArea (メッセージ)            │ MskSideBar   │
-    │  └ChannelChip│   └MessageWidget ...           │ (ユーザー実装) │
+    │   一覧)       │ ChatArea (メッセージ)            │ side_slot    │
+    │  └ChannelChip│   └MessageWidget ...           │ (外部から注入) │
     │              ├────────────────────────────────┤              │
     │              │ MessageTypeBar (入力欄)          │              │
-    │              │ MskWorkBar (ユーザー実装)         │              │
+    │              │ bottom_slot (外部から注入)        │              │
     └──────────────┴────────────────────────────────┴──────────────┘
 
 UI 部品とバックエンド (chat/) の配線もここで行います。
@@ -23,23 +23,24 @@ from PySide6.QtWidgets import (
     QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel, QMenu, QMessageBox, QVBoxLayout, QWidget,
 )
 
-from chat import session_store
-from chat.chat_override import ChatOpChatOverride
-from chat.config import POWER_MODERATOR
-from chat.formatting import MessageRenderer
-from chat.matrix_backend import MatrixBackend
-from chat.media_cache import MediaCache
-from chat.models import Attachment, ChatMessage, MemberInfo, MentionTarget, RoleSet, SendState, SpaceStructure
-from chat.send_handler import ChatOpSendHandler
-from chat.timeline_store import TimelineStore
+from ..chat import session_store
+from ..chat.chat_override import ChatOpChatOverride
+from ..chat.config import POWER_MODERATOR
+from ..chat.formatting import MessageRenderer
+from ..chat.matrix_backend import MatrixBackend
+from ..chat.media_cache import MediaCache
+from ..chat.models import (
+    Attachment, ChannelInfo, ChatMessage, MemberInfo, MentionTarget, RoleSet, SendState, SpaceStructure,
+)
+from ..chat.send_handler import ChatOpSendHandler
+from ..chat.timeline_store import TimelineStore
 
 from .channel_view import ChannelView
 from .chat_area import ChatArea
 from .dialogs import CreateCategoryDialog, CreateChannelDialog, RoleManagerDialog
 from .emoji_picker import EmojiPicker
 from .msg_type_bar import MessageTypeBar
-from .msk_sidebar import MskSideBar
-from .msk_workbar import MskWorkBar
+from .styles import APP_QSS
 
 
 class ChannelHeader(QFrame):
@@ -74,13 +75,11 @@ class ChannelHeader(QFrame):
 
 class ChatOpsUi(QWidget):
     logout_finished = Signal()
+    channel_pivot_changed = Signal()     # 開いているチャンネルの値が変わった可能性がある
 
-    def __init__(self, backend: MatrixBackend, parent=None):
+    def __init__(self, backend: MatrixBackend, bottom_slot, side_slot, parent=None):
         super().__init__(parent)
         self.setObjectName("ChatOpsUi")
-        self.setAttribute(Qt.WA_StyledBackground, True)
-        self.setWindowTitle("ChatOps")
-        self.resize(1280, 800)
 
         # ---------------- バックエンド側オブジェクト ----------------
         self.backend = backend
@@ -106,27 +105,35 @@ class ChatOpsUi(QWidget):
         self.chat_area = ChatArea(self.store, self.renderer, self.media)
         self.type_bar = MessageTypeBar()
         self.type_bar.set_my_user_id(backend.user_id)
-        self.work_bar = MskWorkBar()
-        self.side_bar = MskSideBar()
 
-        center = QWidget()
-        center.setObjectName("ChatCenter")
-        center.setAttribute(Qt.WA_StyledBackground, True)
-        cl = QVBoxLayout(center)
+        # スタイルはチャット側の部品だけに当て、外部から注入されたウィジェットには影響させない。
+        # ダイアログやメニューも chat_pane を親にしてスタイルを引き継ぐ。
+        self.chat_pane = QWidget()
+        self.chat_pane.setObjectName("ChatCenter")
+        self.chat_pane.setAttribute(Qt.WA_StyledBackground, True)
+        self.chat_pane.setStyleSheet(APP_QSS)
+        self.channel_view.setStyleSheet(APP_QSS)
+        cl = QVBoxLayout(self.chat_pane)
         cl.setContentsMargins(0, 0, 0, 0)
         cl.setSpacing(0)
         cl.addWidget(self.channel_header)
         cl.addWidget(self.status_banner)
         cl.addWidget(self.chat_area, 1)
         cl.addWidget(self.type_bar)
-        cl.addWidget(self.work_bar)
+
+        center = QVBoxLayout()
+        center.setSpacing(0)
+        center.addWidget(self.chat_pane, 1)
+        center.addWidget(bottom_slot)
 
         root = QHBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
         root.addWidget(self.channel_view)
-        root.addWidget(center, 1)
-        root.addWidget(self.side_bar)
+        root.addLayout(center, 1)
+        root.addWidget(side_slot)
+        for slot in (bottom_slot, side_slot):
+            slot.setVisible(slot.widget() is not None)
 
         self._read_timer = QTimer(self)
         self._read_timer.setSingleShot(True)
@@ -147,6 +154,7 @@ class ChatOpsUi(QWidget):
         b = self.backend
         b.login_succeeded.connect(self._on_login)
         b.structure_changed.connect(self._on_structure)
+        b.channel_pivot_changed.connect(self._on_channel_pivot)
         b.roles_changed.connect(self._on_roles)
         b.members_changed.connect(self._on_members)
         b.unread_changed.connect(self._on_unread)
@@ -205,7 +213,6 @@ class ChatOpsUi(QWidget):
 
     def _on_structure(self, st: SpaceStructure) -> None:
         self.structure = st
-        self.setWindowTitle(f"{st.name} — ChatOps")
         self.channel_view.set_structure(st)
         self.chat_area.set_can_moderate(st.my_power_level >= POWER_MODERATOR)
         if st.space_id not in self._members:
@@ -214,11 +221,18 @@ class ChatOpsUi(QWidget):
         if ch is not None:
             self.channel_header.set_channel(ch.name, ch.topic, ch.encrypted)
             self.channel_view.set_current(self.current_room)
+            self.channel_pivot_changed.emit()
             return
         sess = session_store.load_session()
         target = sess.last_room_id if sess and st.find_channel(sess.last_room_id) else self.channel_view.first_channel_id()
         if target:
             self.open_channel(target)
+        else:
+            self.channel_pivot_changed.emit()
+
+    def _on_channel_pivot(self, room_id: str) -> None:
+        if room_id == self.current_room:
+            self.channel_pivot_changed.emit()
 
     def _on_roles(self, roles: RoleSet) -> None:
         self.roles = roles
@@ -256,7 +270,7 @@ class ChatOpsUi(QWidget):
         self.store.set_history_loading(room_id, False)
         # 表示できるメッセージが少なければもう 1 ページ読む
         if room_id == self.current_room and not reached and self.store.server_message_count(room_id) < 20:
-            QTimer.singleShot(0, lambda: self.request_history(room_id))
+            QTimer.singleShot(0, self, lambda: self.request_history(room_id))
 
     def _on_history_failed(self, room_id: str, err: str) -> None:
         self.store.set_history_loading(room_id, False)
@@ -270,7 +284,7 @@ class ChatOpsUi(QWidget):
         if self.current_room:
             self.override.post_system(text, level="error")
         else:
-            QMessageBox.warning(self, "エラー", text)
+            QMessageBox.warning(self.chat_pane, "エラー", text)
 
     def _on_status(self, text: str) -> None:
         self.status_banner.setText(text)
@@ -305,6 +319,32 @@ class ChatOpsUi(QWidget):
         self._read_timer.start()
         session_store.update_session(last_room_id=room_id)
         self.type_bar.focus_input()
+        self.channel_pivot_changed.emit()
+
+    def _current_channel(self) -> ChannelInfo | None:
+        if self.structure is None or not self.current_room:
+            return None
+        return self.structure.find_channel(self.current_room)
+
+    def current_channel_pivot(self) -> str:
+        ch = self._current_channel()
+        return ch.channel_pivot if ch else ""
+
+    def set_channel_pivot(self, value: str) -> bool:
+        ch = self._current_channel()
+        if ch is None:
+            return False
+        self.backend.set_channel_pivot(ch.room_id, value)
+        return True
+
+    def open_channel_pivot(self, value: str) -> bool:
+        if value and self.current_channel_pivot() == value:
+            return True     # 既に開いている
+        ch = self.structure.find_channel_by_pivot(value) if self.structure else None
+        if ch is None:
+            return False
+        self.open_channel(ch.room_id)
+        return True
 
     def request_history(self, room_id: str) -> None:
         tl = self.store.room(room_id)
@@ -324,14 +364,14 @@ class ChatOpsUi(QWidget):
     def _create_channel(self, category_id: str | None) -> None:
         if self.structure is None:
             return
-        dlg = CreateChannelDialog(self.structure, category_id, self)
+        dlg = CreateChannelDialog(self.structure, category_id, self.chat_pane)
         if dlg.exec():
             name, topic, cat = dlg.values()
             self.backend.create_channel(name, topic, cat)
             self.override.post_system(f"チャンネル #{name} を作成しています…")
 
     def _create_category(self) -> None:
-        dlg = CreateCategoryDialog(self)
+        dlg = CreateCategoryDialog(self.chat_pane)
         if dlg.exec():
             self.backend.create_category(dlg.value())
 
@@ -343,12 +383,12 @@ class ChatOpsUi(QWidget):
             self._open_roles_when_ready = True
             self.backend.fetch_members(self.structure.space_id)
             return
-        dlg = RoleManagerDialog(self.roles, members, self.backend.user_id, self)
+        dlg = RoleManagerDialog(self.roles, members, self.backend.user_id, self.chat_pane)
         if dlg.exec():
             self.backend.save_roles(dlg.result_roles())
 
     def _logout(self) -> None:
-        if QMessageBox.question(self, "ログアウト", "ログアウトしますか？") == QMessageBox.Yes:
+        if QMessageBox.question(self.chat_pane, "ログアウト", "ログアウトしますか？") == QMessageBox.Yes:
             self.backend.logout()
 
     # ==================================================================
@@ -374,7 +414,7 @@ class ChatOpsUi(QWidget):
             self.backend.send_reaction(msg.room_id, msg.event_id, key)
 
     def _open_reaction_picker(self, msg: ChatMessage, pos: QPoint) -> None:
-        picker = EmojiPicker(self)
+        picker = EmojiPicker(self.chat_pane)
         picker.emoji_selected.connect(lambda e: self.toggle_reaction(msg, e))
         picker.popup_at(pos)
 
@@ -385,7 +425,7 @@ class ChatOpsUi(QWidget):
         preview = html.escape((msg.body or (msg.attachments[0].name if msg.attachments else ""))[:200])
         box = QMessageBox(QMessageBox.Warning, "メッセージを削除",
                           f"本当にこのメッセージを削除しますか？<br><br><i>{preview}</i>",
-                          QMessageBox.Yes | QMessageBox.Cancel, self)
+                          QMessageBox.Yes | QMessageBox.Cancel, self.chat_pane)
         box.setTextFormat(Qt.RichText)
         if box.exec() == QMessageBox.Yes:
             self.backend.redact(msg.room_id, msg.event_id)
@@ -401,7 +441,7 @@ class ChatOpsUi(QWidget):
     def _download(self, msg: ChatMessage, att: Attachment) -> None:
         if not att.mxc_url:
             return
-        path, _ = QFileDialog.getSaveFileName(self, "ファイルを保存", att.name)
+        path, _ = QFileDialog.getSaveFileName(self.chat_pane, "ファイルを保存", att.name)
         if path:
             self.backend.download_to(att.mxc_url, path)
 
@@ -409,7 +449,7 @@ class ChatOpsUi(QWidget):
         if user_id.endswith(":local"):
             return
         name = self.backend.name_of(user_id)
-        menu = QMenu(self)
+        menu = QMenu(self.chat_pane)
         title = menu.addAction(f"{name}  ({user_id})")
         title.setEnabled(False)
         roles = self.roles.roles_of(user_id)

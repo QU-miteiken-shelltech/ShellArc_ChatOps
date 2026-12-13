@@ -24,6 +24,8 @@ SESSION_FILE = CONFIG_DIR / "session.json"
 # ---- 独自イベント ------------------------------------------------------------
 # Matrix には Discord の「ロール」が無いため、Space ルームの state として保存する
 ROLES_EVENT_TYPE = "org.chatops.roles"
+# チャンネルごとの channel_pivot を保存する state (content: {"channel_pivot": "..."})
+CHANNEL_PIVOT_EVENT_TYPE = "org.chatops.channel_pivot"
 # メッセージ content 内に「どのロールをメンションしたか」を入れるキー
 ROLE_MENTIONS_KEY = "org.chatops.role_mentions"
 

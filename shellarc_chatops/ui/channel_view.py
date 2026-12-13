@@ -16,8 +16,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from chat.config import POWER_MODERATOR
-from chat.models import CategoryInfo, SpaceStructure
+from ..chat.config import POWER_MODERATOR
+from ..chat.models import CategoryInfo, SpaceStructure
 
 from .channel_chip import ChannelChip
 from .common import Avatar, clear_layout

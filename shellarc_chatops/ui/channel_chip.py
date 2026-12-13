@@ -5,7 +5,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QMenu, QApplication
 
-from chat.models import ChannelInfo
+from ..chat.models import ChannelInfo
 
 from .styles import HEADER_PRIMARY, INTERACTIVE_NORMAL, TEXT_MUTED, TEXT_NORMAL, repolish
 

@@ -12,8 +12,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from chat.config import POWER_ADMIN, POWER_DEFAULT, POWER_MODERATOR, SERVER_NAME
-from chat.models import MemberInfo, Role, RoleSet, SpaceStructure
+from ..chat.config import POWER_ADMIN, POWER_DEFAULT, POWER_MODERATOR, SERVER_NAME
+from ..chat.models import MemberInfo, Role, RoleSet, SpaceStructure
+
+from .styles import APP_QSS
 
 
 def _label(text: str, name: str = "FieldLabel") -> QLabel:
@@ -41,7 +43,7 @@ def _buttons(ok_text: str, ok_slot, cancel_slot) -> tuple[QHBoxLayout, QPushButt
 # =============================================================================
 # ログイン
 # =============================================================================
-class LoginDialog(QDialog):
+class LoginPage(QWidget):
     """matrix.org へのログイン画面 (Discord のログインカード風)。"""
 
     login_password = Signal(str, str, str)   # user, password, space_ref
@@ -49,9 +51,15 @@ class LoginDialog(QDialog):
 
     def __init__(self, last_space: str = "", parent=None):
         super().__init__(parent)
-        self.setWindowTitle("ChatOps — ログイン")
-        self.setMinimumWidth(480)
-        lay = QVBoxLayout(self)
+        self.setObjectName("LoginPage")
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setStyleSheet(APP_QSS)
+        card = QWidget()
+        card.setFixedWidth(480)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.addWidget(card, 0, Qt.AlignCenter)
+        lay = QVBoxLayout(card)
         lay.setContentsMargins(32, 32, 32, 32)
         lay.setSpacing(8)
 
@@ -113,14 +121,16 @@ class LoginDialog(QDialog):
 
         self.button = QPushButton("ログイン")
         self.button.setObjectName("Primary")
-        self.button.setDefault(True)
+        self.button.setAutoDefault(False)
         self.button.setMinimumHeight(44)
         self.button.clicked.connect(self._go)
         lay.addWidget(self.button)
-        self.password.returnPressed.connect(self._go)
-        self.token.returnPressed.connect(self._go)
+        for edit in (self.user, self.password, self.token, self.space):
+            edit.returnPressed.connect(self._go)
 
     def _go(self) -> None:
+        if not self.button.isEnabled():
+            return  # ログイン処理中
         space = self.space.text().strip()
         if self.mode.currentIndex() == 0:
             u, p = self.user.text().strip(), self.password.text()
