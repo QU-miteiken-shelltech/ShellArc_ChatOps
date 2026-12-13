@@ -46,6 +46,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("ChatOps 組み込み例")
         self.resize(1400, 850)
         side, bar = SideBar(), WorkBar()
+        # 参加する Space を固定する場合は space="#myteam:matrix.org" も渡す
         chat = ChatOpsWidget(bottom_widget=bar, side_widget=side)
         self.setCentralWidget(chat)
 

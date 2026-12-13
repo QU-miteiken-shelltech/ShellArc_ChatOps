@@ -104,3 +104,17 @@ def test_create_channel_dialog_passes_pivot(make, monkeypatch):
     monkeypatch.setattr(w._backend, "create_channel", lambda *a: calls.append(a))
     w._ui._create_channel(None)
     assert calls == [("new-room", "", None, "project-42")]
+
+
+def test_space_is_injected(make):
+    w = make(space=" #team:x ")
+    assert w._backend.fixed_space == "#team:x"
+    w.show()
+    assert not w._login.space.isVisible()
+    free = make()
+    free.show()
+    assert free._login.space.isVisible()
+    with pytest.raises(ValueError):
+        make(space="team")
+    with pytest.raises(TypeError):
+        make(space=None)

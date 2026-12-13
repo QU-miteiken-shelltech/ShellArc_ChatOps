@@ -49,7 +49,7 @@ class LoginPage(QWidget):
     login_password = Signal(str, str, str)   # user, password, space_ref
     login_token = Signal(str, str)           # token, space_ref
 
-    def __init__(self, last_space: str = "", parent=None):
+    def __init__(self, last_space: str = "", ask_space: bool = True, parent=None):
         super().__init__(parent)
         self.setObjectName("LoginPage")
         self.setAttribute(Qt.WA_StyledBackground, True)
@@ -110,9 +110,9 @@ class LoginPage(QWidget):
         space_hint = _label("参加する「サーバー」(Matrix Space)。空欄なら前回のもの、"
                             "それも無ければ初回のみ自動で 1 つ作成します。", "DialogSub")
         space_hint.setWordWrap(True)
-        lay.addWidget(_label("サーバー (Space)"))
-        lay.addWidget(self.space)
-        lay.addWidget(space_hint)
+        for w in (_label("サーバー (Space)"), self.space, space_hint):
+            lay.addWidget(w)
+            w.setVisible(ask_space)     # 利用側アプリが Space を指定しているときは出さない
 
         self.status = QLabel("")
         self.status.setWordWrap(True)

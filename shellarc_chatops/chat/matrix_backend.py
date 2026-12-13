@@ -96,8 +96,9 @@ class MatrixBackend(QObject):
     error = Signal(str)
     status = Signal(str)
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, fixed_space: str = ""):
         super().__init__(parent)
+        self.fixed_space = fixed_space      # 利用側アプリが指定した Space ("" = 利用者が選ぶ)
         self.homeserver = HOMESERVER
         self.client: AsyncClient | None = None
         self.user_id = ""
@@ -233,6 +234,8 @@ class MatrixBackend(QObject):
 
     async def _login(self, user: str, password: str | None, token: str | None, space_ref: str) -> None:
         self._reset_state()
+        if self.fixed_space:
+            space_ref = ""      # 利用者が選んだ Space としては記録しない
         try:
             if token:
                 self.client = self._make_client()
@@ -285,10 +288,16 @@ class MatrixBackend(QObject):
         self.status.emit("サーバーに接続中…")
         try:
             from .space_service import SpaceService
-            self.space_id = await self._retry_transient(
-                lambda: SpaceService(self).resolve_or_bootstrap(space_ref))
-            session_store.update_session(space_id=self.space_id)
+            if self.fixed_space:
+                self.space_id = await self._retry_transient(
+                    lambda: SpaceService(self).join_space(self.fixed_space))
+            else:
+                self.space_id = await self._retry_transient(
+                    lambda: SpaceService(self).resolve_or_bootstrap(space_ref))
+                session_store.update_session(space_id=self.space_id)
         except Exception as e:  # noqa: BLE001
+            self.status.emit("サーバー (Space) に参加できていません。招待されているか確認してから、"
+                             "アプリを起動し直してください。")
             self.error.emit(f"サーバー (Space) に参加できませんでした: {e}")
             return
         self._running = True

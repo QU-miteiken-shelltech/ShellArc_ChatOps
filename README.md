@@ -14,7 +14,11 @@ pip install git+https://github.com/QU-miteiken-shelltech/ShellArc_ChatOps.git
 ```python
 from shellarc_chatops import ChatOpsWidget
 
-chat = ChatOpsWidget(bottom_widget=MyWorkBar(), side_widget=MySideBar())
+chat = ChatOpsWidget(
+    space="#myteam:matrix.org",        # 参加する Matrix Space (ID でも可)
+    bottom_widget=MyWorkBar(),
+    side_widget=MySideBar(),
+)
 main_window.setCentralWidget(chat)
 
 chat.channel_pivot_changed.connect(on_pivot)   # on_pivot(pivot: str)
@@ -35,9 +39,19 @@ chat.open_channel_pivot("project-42")          # その値のチャンネルを�
 
 公開 API はこれだけです。`shellarc_chatops.chat` / `shellarc_chatops.ui` は内部実装で、予告なく変わります。
 
+### space (参加する Space)
+
+`space` に Space の ID (`!...`) かエイリアス (`#name:server`) を渡すと、常にその Space を開きます。
+ログイン画面に Space の入力欄は出ず、Space の自動作成もしません。生成後の変更はできません。
+
+- 利用者には matrix.org のアカウントが必要です。このライブラリに登録機能は無いので、Element などで作成してください。
+- 招待制の Space では、事前に Element などから利用者を招待しておく必要があります。
+  参加できない場合は画面に表示されます (Space は作成されません)。
+- 省略すると、利用者がログイン画面で指定します。
+
 ### channel_pivot
 
-チャンネルごとに 1 つ持つ文字列で、**ライブラリと利用側アプリがやり取りする唯一のデータ**です。
+チャンネルごとに 1 つ持つ文字列で、**動作中にライブラリと利用側アプリがやり取りする唯一のデータ**です。
 値の意味は利用側が決めます (プロジェクト ID など)。ライブラリは解釈しません。
 
 - Matrix ルームの state `org.chatops.channel_pivot` に保存され、**そのチャンネルの参加者全員に共有**されます。
@@ -106,7 +120,7 @@ tests/                   単体テスト
 | (なし) `channel_pivot` | ルームの独自 state イベント `org.chatops.channel_pivot` | 参加者全員で共有し、どの端末でも同じ値にするため |
 | 返信 / リアクション | `m.in_reply_to` / `m.reaction` | Matrix 標準 (返信フォールバック引用は仕様 v1.13 に従い付けない) |
 
-**どの Space を使うか**: ログイン画面で ID / `#エイリアス` を指定するとそこに参加します。空欄なら
+**どの Space を使うか**: `ChatOpsWidget(space=...)` の指定が最優先です。指定が無ければ、ログイン画面で ID / `#エイリアス` を指定するとそこに参加します。空欄なら
 アカウントデータ `org.chatops.server` に記録された前回の Space、それも無ければ初回のみ
 「○○ のサーバー」Space と「テキストチャンネル / #一般」を自動作成します (UI にサーバー作成機能はありません)。
 

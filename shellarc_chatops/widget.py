@@ -49,8 +49,18 @@ class ChatOpsWidget(QWidget):
     # 開いているチャンネルの channel_pivot が変わった (切り替え・書き換え・ログアウト)
     channel_pivot_changed = Signal(str)
 
-    def __init__(self, parent: QWidget | None = None, *,
+    def __init__(self, parent: QWidget | None = None, *, space: str = "",
                  bottom_widget: QWidget | None = None, side_widget: QWidget | None = None):
+        """space: 参加する Matrix Space の ID ("!...") またはエイリアス ("#name:server")。
+
+        指定すると常にその Space を使い、ログイン画面に Space の入力欄を出しません。
+        省略すると利用者がログイン画面で指定します (空欄なら前回のもの、無ければ自動作成)。
+        """
+        if not isinstance(space, str):
+            raise TypeError("space は str で指定してください")
+        space = space.strip()
+        if space and not space.startswith(("!", "#")):
+            raise ValueError('space は "!" で始まる ID か "#" で始まるエイリアスで指定してください')
         super().__init__(parent)
         self._pivot = ""
         self._ui: ChatOpsUi | None = None
@@ -60,7 +70,7 @@ class ChatOpsWidget(QWidget):
         self._bottom = _Slot(self)
         self._side = _Slot(self)
 
-        backend = self._backend = MatrixBackend()
+        backend = self._backend = MatrixBackend(fixed_space=space)
         backend.login_succeeded.connect(self._on_login_ok)
         backend.login_failed.connect(self._on_login_failed)
         self.destroyed.connect(lambda: backend.shutdown())
@@ -131,7 +141,8 @@ class ChatOpsWidget(QWidget):
     def _show_login(self, error: str = "") -> None:
         if self._login is None:
             sess = session_store.load_session()
-            self._login = LoginPage(sess.space_id if sess else "")
+            self._login = LoginPage(sess.space_id if sess else "",
+                                    ask_space=not self._backend.fixed_space)
             self._login.login_password.connect(self._backend.login_password)
             self._login.login_token.connect(self._backend.login_token)
             self._stack.addWidget(self._login)

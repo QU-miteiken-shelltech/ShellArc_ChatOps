@@ -39,6 +39,17 @@ class SpaceService:
         return self.b.user_id.split(":", 1)[1]
 
     # ------------------------------------------------------------------ 起動時
+    async def join_space(self, ref: str) -> str:
+        """ref (ID / #エイリアス) の Space に参加して ID を返す。"""
+        resp = self._check(await self.client.join(ref), "Space への参加")
+        await self._require_space(resp.room_id)
+        return resp.room_id
+
+    async def _require_space(self, room_id: str) -> None:
+        resp = await self.client.room_get_state_event(room_id, "m.room.create")
+        if not isinstance(resp, ErrorResponse) and resp.content.get("type") != "m.space":
+            raise ValueError("指定されたルームは Space ではありません")
+
     async def resolve_or_bootstrap(self, ref: str) -> str:
         """Space を決定する。
 
@@ -49,8 +60,7 @@ class SpaceService:
         """
         space_id = ""
         if ref:
-            resp = self._check(await self.client.join(ref), "Space への参加")
-            space_id = resp.room_id
+            space_id = await self.join_space(ref)
         else:
             try:
                 data = await self.b.raw(
@@ -70,9 +80,7 @@ class SpaceService:
             if not space_id:
                 space_id = await self._bootstrap()
 
-        resp = await self.client.room_get_state_event(space_id, "m.room.create")
-        if not isinstance(resp, ErrorResponse) and resp.content.get("type") != "m.space":
-            raise ValueError("指定されたルームは Space ではありません")
+            await self._require_space(space_id)
 
         await self._save_account_data(space_id)
         return space_id
