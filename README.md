@@ -6,6 +6,8 @@ Python 3.13 以上 / PySide6 / **matrix-nio**。接続先は **matrix.org 公式
 ## インストール
 
 ```bash
+uv add git+https://github.com/QU-miteiken-shelltech/ShellArc_ChatOps.git
+# または
 pip install git+https://github.com/QU-miteiken-shelltech/ShellArc_ChatOps.git
 ```
 
@@ -68,6 +70,7 @@ chat.open_channel_pivot("project-42")          # その値のチャンネルを�
 - サイドの幅と下の高さは、注入したウィジェットのサイズ指定に従います。
 
 組み込み例: [`examples/host_app.py`](examples/host_app.py)
+AI エージェントに組み込みを任せる場合は [`docs/AI_HANDOFF.md`](docs/AI_HANDOFF.md) を渡してください。
 
 ## 開発・単体起動
 
