@@ -37,7 +37,7 @@ from ..chat.timeline_store import TimelineStore
 
 from .channel_view import ChannelView
 from .chat_area import ChatArea
-from .dialogs import CreateCategoryDialog, CreateChannelDialog, RoleManagerDialog
+from .dialogs import ChannelPivotDialog, CreateCategoryDialog, CreateChannelDialog, RoleManagerDialog
 from .emoji_picker import EmojiPicker
 from .msg_type_bar import MessageTypeBar
 from .styles import APP_QSS
@@ -175,6 +175,7 @@ class ChatOpsUi(QWidget):
         cv.channel_selected.connect(self.open_channel)
         cv.create_channel_requested.connect(self._create_channel)
         cv.create_category_requested.connect(self._create_category)
+        cv.pivot_edit_requested.connect(self._edit_pivot)
         cv.manage_roles_requested.connect(self._manage_roles)
         cv.refresh_requested.connect(b.request_refresh)
         cv.logout_requested.connect(self._logout)
@@ -374,6 +375,15 @@ class ChatOpsUi(QWidget):
         dlg = CreateCategoryDialog(self.chat_pane)
         if dlg.exec():
             self.backend.create_category(dlg.value())
+
+    def _edit_pivot(self, room_id: str) -> None:
+        ch = self.structure.find_channel(room_id) if self.structure else None
+        if ch is None:
+            return
+        before = ch.channel_pivot
+        dlg = ChannelPivotDialog(ch.name, before, self.chat_pane)
+        if dlg.exec() and dlg.value() != before:
+            self.backend.set_channel_pivot(room_id, dlg.value())
 
     def _manage_roles(self) -> None:
         if self.structure is None:

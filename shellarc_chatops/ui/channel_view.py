@@ -80,6 +80,7 @@ class ChannelView(QFrame):
     channel_selected = Signal(str)
     create_channel_requested = Signal(object)     # category_id | None
     create_category_requested = Signal()
+    pivot_edit_requested = Signal(str)            # room_id
     manage_roles_requested = Signal()
     refresh_requested = Signal()
     logout_requested = Signal()
@@ -207,14 +208,14 @@ class ChannelView(QFrame):
         if st is None:
             return
         for ch in st.uncategorized:
-            self._add_chip(ch)
+            self._add_chip(ch, can_manage)
         for cat in st.categories:
             header = CategoryHeader(cat, cat.room_id in self._collapsed, can_manage)
             header.toggled.connect(self._on_toggle)
             header.add_clicked.connect(lambda cid: self.create_channel_requested.emit(cid))
             self.list_layout.addSpacing(8)
             self.list_layout.addWidget(header)
-            chips = [self._add_chip(ch) for ch in cat.channels]
+            chips = [self._add_chip(ch, can_manage) for ch in cat.channels]
             self._cat_widgets[cat.room_id] = chips
             self._apply_collapse(cat.room_id)
         if not st.all_channels():
@@ -223,9 +224,10 @@ class ChannelView(QFrame):
             self.list_layout.addWidget(empty)
         self.list_layout.addStretch(1)
 
-    def _add_chip(self, ch) -> ChannelChip:
-        chip = ChannelChip(ch)
+    def _add_chip(self, ch, can_manage: bool) -> ChannelChip:
+        chip = ChannelChip(ch, can_manage)
         chip.clicked.connect(self._on_chip_clicked)
+        chip.pivot_edit_requested.connect(self.pivot_edit_requested)
         chip.set_selected(ch.room_id == self.current_room)
         n, hl = self._unread.get(ch.room_id, (0, 0))
         chip.set_unread(n, hl)

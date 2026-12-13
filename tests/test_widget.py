@@ -118,3 +118,30 @@ def test_space_is_injected(make):
         make(space="team")
     with pytest.raises(TypeError):
         make(space=None)
+
+
+def test_edit_pivot_from_channel_menu(make, monkeypatch):
+    from shellarc_chatops.ui import chatops_ui
+    shown = []
+
+    class Dialog(chatops_ui.ChannelPivotDialog):
+        def exec(self):
+            shown.append(self.pivot.text())
+            self.pivot.setText(answer)
+            return 1
+    monkeypatch.setattr(chatops_ui, "ChannelPivotDialog", Dialog)
+    w = make()
+    st = _login(w, ("a", "b"))
+    calls = []
+    monkeypatch.setattr(w._backend, "set_channel_pivot", lambda *a: calls.append(a))
+
+    def edit():
+        return w._ui.channel_view._chips["!c1:x"].build_menu().actions()[0]
+    assert not edit().isEnabled()               # 権限が無い
+    st.my_power_level = 50
+    w._backend.structure_changed.emit(st)
+    assert edit().isEnabled()
+    for answer in ("b", " new ", ""):           # 変更なし・変更・未設定に戻す
+        edit().trigger()
+    assert shown == ["b"] * 3 and calls == [("!c1:x", "new"), ("!c1:x", "")]
+    assert w.channel_pivot == "a"               # 開いているチャンネルは切り替わらない

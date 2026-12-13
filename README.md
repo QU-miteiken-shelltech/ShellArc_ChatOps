@@ -59,6 +59,7 @@ chat.open_channel_pivot("project-42")          # その値のチャンネルを�
 - Matrix ルームの state `org.chatops.channel_pivot` に保存され、**そのチャンネルの参加者全員に共有**されます。
   暗号化されないので、秘密の情報は入れないでください。
 - チャンネル作成画面の「channel_pivot (任意)」欄で、作成時に設定できます。
+  作成後は、チャンネル一覧で右クリック →「channel_pivot を設定…」から変更できます (Space のモデレーター以上)。
 - 書き換えには通常 Power Level 50 以上 (モデレーター) が必要です。失敗した場合はチャット画面に表示されます。
 - `set_channel_pivot` はサーバー経由で反映されます。反映されると `channel_pivot_changed` が届きます。
 

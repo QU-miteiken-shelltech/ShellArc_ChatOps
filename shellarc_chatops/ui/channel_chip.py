@@ -12,9 +12,11 @@ from .styles import HEADER_PRIMARY, INTERACTIVE_NORMAL, TEXT_MUTED, TEXT_NORMAL,
 
 class ChannelChip(QFrame):
     clicked = Signal(str)               # room_id
+    pivot_edit_requested = Signal(str)  # room_id
 
-    def __init__(self, channel: ChannelInfo, parent=None):
+    def __init__(self, channel: ChannelInfo, can_manage: bool = False, parent=None):
         super().__init__(parent)
+        self.can_manage = can_manage
         self.setObjectName("ChannelChip")
         self.channel = channel
         self._selected = False
@@ -100,8 +102,15 @@ class ChannelChip(QFrame):
             self.clicked.emit(self.channel.room_id)
         super().mouseReleaseEvent(ev)
 
-    def contextMenuEvent(self, ev):
+    def build_menu(self) -> QMenu:
         menu = QMenu(self)
+        edit = menu.addAction("channel_pivot を設定…",
+                              lambda: self.pivot_edit_requested.emit(self.channel.room_id))
+        edit.setEnabled(self.can_manage)
+        menu.addSeparator()
         menu.addAction("チャンネル ID をコピー",
                        lambda: QApplication.clipboard().setText(self.channel.room_id))
-        menu.exec(ev.globalPos())
+        return menu
+
+    def contextMenuEvent(self, ev):
+        self.build_menu().exec(ev.globalPos())

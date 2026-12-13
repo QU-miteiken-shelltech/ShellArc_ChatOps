@@ -230,6 +230,39 @@ class CreateChannelDialog(QDialog):
                 self.category.currentData(), self.pivot.text().strip())
 
 
+class ChannelPivotDialog(QDialog):
+    """既存チャンネルの channel_pivot を書き換える。"""
+
+    def __init__(self, channel_name: str, current: str, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("channel_pivot を設定")
+        self.setMinimumWidth(460)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(24, 24, 24, 16)
+        lay.setSpacing(8)
+        lay.addWidget(_label("channel_pivot を設定", "DialogTitle"))
+        sub = _label(f"#{channel_name}", "DialogSub")
+        sub.setTextFormat(Qt.PlainText)
+        lay.addWidget(sub)
+        lay.addSpacing(8)
+        lay.addWidget(_label("channel_pivot"))
+        self.pivot = QLineEdit(current)
+        self.pivot.setPlaceholderText("例: project-42")
+        self.pivot.selectAll()
+        lay.addWidget(self.pivot)
+        hint = _label("連携するアプリがこのチャンネルを見分けるための値です。"
+                      "チャンネルの参加者全員に共有されます。空欄にすると未設定に戻ります。", "DialogSub")
+        hint.setWordWrap(True)
+        lay.addWidget(hint)
+        lay.addSpacing(12)
+        btns, _ = _buttons("変更を保存", self.accept, self.reject)
+        lay.addLayout(btns)
+        self.pivot.setFocus()
+
+    def value(self) -> str:
+        return self.pivot.text().strip()
+
+
 class CreateCategoryDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
