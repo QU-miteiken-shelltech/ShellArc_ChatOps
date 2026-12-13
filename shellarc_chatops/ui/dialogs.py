@@ -204,6 +204,15 @@ class CreateChannelDialog(QDialog):
         lay.addWidget(_label("トピック (任意)"))
         self.topic = QLineEdit()
         lay.addWidget(self.topic)
+
+        lay.addWidget(_label("channel_pivot (任意)"))
+        self.pivot = QLineEdit()
+        self.pivot.setPlaceholderText("例: project-42")
+        lay.addWidget(self.pivot)
+        pivot_hint = _label("連携するアプリがこのチャンネルを見分けるための値です。"
+                            "チャンネルの参加者全員に共有されます。", "DialogSub")
+        pivot_hint.setWordWrap(True)
+        lay.addWidget(pivot_hint)
         lay.addSpacing(12)
         btns, self.ok = _buttons("チャンネルを作成", self.accept, self.reject)
         lay.addLayout(btns)
@@ -215,8 +224,10 @@ class CreateChannelDialog(QDialog):
         self.ok.setEnabled(bool(n))
         self.preview.setText(f"作成されるチャンネル: #{n}" if n else "")
 
-    def values(self) -> tuple[str, str, str | None]:
-        return normalize_channel_name(self.name.text()), self.topic.text().strip(), self.category.currentData()
+    def values(self) -> tuple[str, str, str | None, str]:
+        """(名前, トピック, カテゴリー ID, channel_pivot)"""
+        return (normalize_channel_name(self.name.text()), self.topic.text().strip(),
+                self.category.currentData(), self.pivot.text().strip())
 
 
 class CreateCategoryDialog(QDialog):

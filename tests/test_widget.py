@@ -87,3 +87,20 @@ def test_chat_style_does_not_leak_into_injected_widgets(make):
     _login(w)
     label.ensurePolished()
     assert label.font().pixelSize() == font and label.palette().windowText().color() == color
+
+
+def test_create_channel_dialog_passes_pivot(make, monkeypatch):
+    from shellarc_chatops.ui import chatops_ui
+
+    class Dialog(chatops_ui.CreateChannelDialog):
+        def exec(self):
+            self.name.setText("New Room")
+            self.pivot.setText(" project-42 ")
+            return 1
+    monkeypatch.setattr(chatops_ui, "CreateChannelDialog", Dialog)
+    w = make()
+    _login(w)
+    calls = []
+    monkeypatch.setattr(w._backend, "create_channel", lambda *a: calls.append(a))
+    w._ui._create_channel(None)
+    assert calls == [("new-room", "", None, "project-42")]

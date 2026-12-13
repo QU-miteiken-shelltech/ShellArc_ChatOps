@@ -16,6 +16,7 @@ from urllib.parse import quote
 from nio import ErrorResponse
 from nio.api import RoomVisibility
 
+from .config import CHANNEL_PIVOT_EVENT_TYPE
 from .models import CategoryInfo, ChannelInfo, SpaceStructure
 from .power import default_version_has_creator_power, effective_level, room_creators
 
@@ -280,8 +281,11 @@ class SpaceService:
             parent_id, "m.space.child", {"via": [self.server_name], "order": order},
             state_key=child_id), "Space への追加")
 
-    async def create_channel(self, name: str, topic: str, category_id: str | None) -> str:
+    async def create_channel(self, name: str, topic: str, category_id: str | None,
+                             channel_pivot: str = "") -> str:
         parent = category_id or self.b.space_id
+        pivot_state = [{"type": CHANNEL_PIVOT_EVENT_TYPE, "state_key": "",
+                        "content": {"channel_pivot": channel_pivot}}] if channel_pivot else []
         resp = self._check(await self.client.room_create(
             name=name, topic=topic or None, visibility=RoomVisibility.private,
             initial_state=[
@@ -289,6 +293,7 @@ class SpaceService:
                  "content": {"via": [self.server_name], "canonical": True}},
                 self._restricted(), _history_shared(),
                 {"type": "m.room.guest_access", "state_key": "", "content": {"guest_access": "forbidden"}},
+                *pivot_state,
             ],
             power_level_override={"users": await self._space_pl_users()},
         ), "チャンネルの作成")

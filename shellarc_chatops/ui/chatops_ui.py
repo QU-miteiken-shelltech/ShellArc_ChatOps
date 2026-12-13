@@ -366,8 +366,8 @@ class ChatOpsUi(QWidget):
             return
         dlg = CreateChannelDialog(self.structure, category_id, self.chat_pane)
         if dlg.exec():
-            name, topic, cat = dlg.values()
-            self.backend.create_channel(name, topic, cat)
+            name, topic, cat, pivot = dlg.values()
+            self.backend.create_channel(name, topic, cat, pivot)
             self.override.post_system(f"チャンネル #{name} を作成しています…")
 
     def _create_category(self) -> None:

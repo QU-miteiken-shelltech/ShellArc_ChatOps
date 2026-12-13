@@ -477,10 +477,11 @@ class MatrixBackend(QObject):
             self.status.emit("ロールを保存しました")
         self.submit(_do(), "ロールの保存")
 
-    def create_channel(self, name: str, topic: str, category_id: str | None) -> None:
+    def create_channel(self, name: str, topic: str, category_id: str | None,
+                       channel_pivot: str = "") -> None:
         from .space_service import SpaceService
         async def _do():
-            await SpaceService(self).create_channel(name, topic, category_id)
+            await SpaceService(self).create_channel(name, topic, category_id, channel_pivot)
             await self.refresh_structure()
         self.submit(_do(), "チャンネルの作成")
 
