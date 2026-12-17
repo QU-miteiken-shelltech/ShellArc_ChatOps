@@ -11,6 +11,8 @@ pytest.importorskip("aiohttp")
 pytest.importorskip("nio.api")
 pytest.importorskip("PySide6.QtCore")
 
+from PySide6.QtCore import Qt  # noqa: E402
+
 from shellarc_chatops.chat import oauth, session_store  # noqa: E402
 from shellarc_chatops.chat.matrix_backend import MatrixApiError, MatrixBackend  # noqa: E402
 
@@ -87,6 +89,38 @@ def test_server_error_keeps_session(monkeypatch):
     with pytest.raises(MatrixApiError) as e:
         _run(monkeypatch, fake)
     assert e.value.status == 503 and session_store.load_session().refresh_token == "r1"
+
+
+def test_load_range_pages_back_until_since(monkeypatch):
+    def event(i, ts):
+        return type("E", (), {"source": {
+            "type": "m.room.message", "event_id": f"${i}", "sender": "@a:x",
+            "origin_server_ts": ts, "content": {"msgtype": "m.text", "body": str(i)}}})()
+
+    pages = {"now": ([event(4, 400), event(3, 300)], "p1"),
+             "p1": ([event(2, 200), event(1, 100)], "p2"),
+             "p2": ([event(0, 50)], "p3")}
+    asked, got = [], []
+
+    async def room_messages(room_id, start, direction, limit):
+        asked.append(start)
+        chunk, end = pages[start]
+        return type("R", (), {"chunk": chunk, "end": end})()
+
+    backend = MatrixBackend()
+    backend.client = type("Client", (), {"next_batch": "now", "rooms": {}, "room_messages": staticmethod(room_messages)})()
+    monkeypatch.setattr(backend, "submit",
+                        lambda coro, what="": asyncio.run_coroutine_threadsafe(coro, backend._loop).result(5))
+    # 通信スレッドからその場で受け取る (ここで Qt のアプリを作ると画面のテストに影響する)
+    backend.range_loaded.connect(lambda *a: got.append(a), Qt.DirectConnection)
+    try:
+        backend.load_range(7, "!r:x", 250)
+    finally:
+        backend.client = None
+        backend.shutdown()
+    assert asked == ["now", "p1"]
+    request_id, events, error = got[0]
+    assert (request_id, error) == (7, "") and [e.body for e in events] == ["1", "2", "3", "4"]
 
 
 def test_old_session_file_still_loads_and_save_is_private(session_dir):

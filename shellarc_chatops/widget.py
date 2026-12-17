@@ -6,6 +6,9 @@ channel_pivot の受け渡しを担当します。
 
 from __future__ import annotations
 
+from datetime import datetime
+from typing import Callable
+
 from PySide6.QtCore import QCoreApplication, Signal
 from PySide6.QtWidgets import QStackedLayout, QVBoxLayout, QWidget
 
@@ -42,8 +45,9 @@ class _Slot(QWidget):
 class ChatOpsWidget(QWidget):
     """チャットアプリ全体を 1 つの QWidget にしたもの。
 
-    利用側アプリとやり取りするデータは、チャンネルごとの文字列 channel_pivot だけです。
-    値の意味はライブラリ側では解釈しません。未設定は "" です。
+    利用側アプリとやり取りするデータは、チャンネルごとの文字列 channel_pivot と、
+    読み取り専用のチャット履歴 chat_history() です。
+    channel_pivot の意味はライブラリ側では解釈しません。未設定は "" です。
     """
 
     # 開いているチャンネルの channel_pivot が変わった (切り替え・書き換え・ログアウト)
@@ -63,6 +67,8 @@ class ChatOpsWidget(QWidget):
             raise ValueError('space は "!" で始まる ID か "#" で始まるエイリアスで指定してください')
         super().__init__(parent)
         self._pivot = ""
+        self._requests: dict[int, tuple] = {}       # load_chat_history の応答待ち
+        self._request_seq = 0
         self._ui: ChatOpsUi | None = None
         self._login: LoginPage | None = None
         self._stack = QStackedLayout(self)
@@ -73,6 +79,7 @@ class ChatOpsWidget(QWidget):
         backend = self._backend = MatrixBackend(fixed_space=space)
         backend.login_succeeded.connect(self._on_login_ok)
         backend.login_failed.connect(self._on_login_failed)
+        backend.range_loaded.connect(self._on_range_loaded)
         self.destroyed.connect(lambda: backend.shutdown())
         app = QCoreApplication.instance()
         if app is not None:
@@ -111,6 +118,62 @@ class ChatOpsWidget(QWidget):
         同じ値のチャンネルが複数あれば、一覧で最も上のものを開きます。
         """
         return self._ui is not None and self._ui.open_channel_pivot(value)
+
+    # ==================================================================
+    # チャット履歴
+    # ==================================================================
+    def chat_history(self) -> dict[str, dict]:
+        """チャンネルごとのチャット履歴を返す。未ログイン・読み込み前は {}。
+
+        {ルーム ID: {"name", "category", "channel_pivot", "messages": [古い順]}}
+
+        messages の 1 件は id, sender, sender_name, timestamp (UNIX ミリ秒), body, msgtype,
+        reply_to (返信先の id か None), edited, encrypted, attachments, reactions を持ちます。
+
+        含まれるのはこの端末に読み込み済みの分だけです (起動時は各チャンネルの直近のみ。
+        チャット画面で上にさかのぼると増えます)。呼ぶたびに新しいコピーを返します。
+        """
+        return self._ui.chat_history() if self._ui is not None else {}
+
+    def load_chat_history(self, channel: str, since: datetime | None = None,
+                          until: datetime | None = None, *,
+                          callback: Callable[[dict | None, str], None]) -> bool:
+        """チャンネルと期間を指定して、サーバーから履歴を読み込む。
+
+        channel: ルーム ID ("!...") か channel_pivot の値。重複時は一覧の最も上。
+        since / until: この日時以降・以前 (両端を含む)。None はそれぞれ最初から・最新まで。
+            タイムゾーンの無い datetime は、この PC の時刻とみなします。
+
+        読み込みは非同期です。終わると GUI スレッドで callback(result, error) を 1 回呼びます。
+        成功なら result は chat_history() の 1 チャンネル分に "room_id" を加えた dict で error は ""、
+        失敗なら result は None で error に理由が入ります。
+        未ログイン・チャンネルが見つからない場合は False を返し、callback は呼びません。
+        """
+        if not isinstance(channel, str):
+            raise TypeError("channel は str で指定してください")
+        if not all(t is None or isinstance(t, datetime) for t in (since, until)):
+            raise TypeError("since / until は datetime で指定してください")
+        since_ms = int(since.timestamp() * 1000) if since else 0
+        until_ms = until.timestamp() * 1000 if until else float("inf")
+        if since_ms > until_ms:
+            raise ValueError("since は until 以前にしてください")
+        ch = self._ui.find_channel(channel) if self._ui is not None else None
+        if ch is None:
+            return False
+        self._request_seq += 1
+        self._requests[self._request_seq] = (ch, since_ms, until_ms, callback)
+        self._backend.load_range(self._request_seq, ch.room_id, since_ms)
+        return True
+
+    def _on_range_loaded(self, request_id: int, events: list, error: str) -> None:
+        request = self._requests.pop(request_id, None)
+        if request is None:
+            return      # ログアウト時に通知済み
+        ch, since_ms, until_ms, callback = request
+        if error or self._ui is None:
+            callback(None, error or "ログアウトしました")
+        else:
+            callback(self._ui.range_history(ch, events, since_ms, until_ms), "")
 
     # ==================================================================
     # 外部ウィジェット
@@ -174,6 +237,9 @@ class ChatOpsWidget(QWidget):
         ui.hide()
         ui.deleteLater()
         self._sync_pivot()
+        requests, self._requests = self._requests, {}
+        for *_, callback in requests.values():
+            callback(None, "ログアウトしました")
 
     def _on_login_ok(self, _uid: str, _name: str) -> None:
         self._show_ui()

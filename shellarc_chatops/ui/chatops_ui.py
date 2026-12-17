@@ -45,6 +45,23 @@ from .msg_type_bar import MessageTypeBar
 from .styles import APP_QSS
 
 
+def _message_dict(m: ChatMessage) -> dict:
+    return {
+        "id": m.event_id,
+        "sender": m.sender,
+        "sender_name": m.sender_name,
+        "timestamp": m.timestamp,
+        "body": m.body,
+        "msgtype": m.msgtype,
+        "reply_to": m.reply_to.event_id if m.reply_to else None,
+        "edited": m.edited,
+        "encrypted": m.encrypted,
+        "attachments": [{"name": a.name, "mimetype": a.mimetype, "size": a.size, "mxc_url": a.mxc_url}
+                        for a in m.attachments],
+        "reactions": {key: list(senders) for key, senders in m.reactions.items()},
+    }
+
+
 class ChannelHeader(QFrame):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -336,6 +353,40 @@ class ChatOpsUi(QWidget):
     def current_channel_pivot(self) -> str:
         ch = self._current_channel()
         return ch.channel_pivot if ch else ""
+
+    def chat_history(self) -> dict[str, dict]:
+        """読み込み済みのメッセージをチャンネルごとの dict にする (呼ぶたびに新しいコピー)。"""
+        st = self.backend.structure
+        if st is None:
+            return {}
+        return {ch.room_id: self._channel_dict(ch, self.store.messages(ch.room_id))
+                for ch in st.all_channels()}
+
+    def find_channel(self, channel: str) -> ChannelInfo | None:
+        """ルーム ID か channel_pivot でチャンネルを探す (重複時は一覧の最も上)。"""
+        st = self.backend.structure
+        if st is None or not channel:
+            return None
+        return next((c for c in st.all_channels() if channel in (c.room_id, c.channel_pivot)), None)
+
+    def range_history(self, ch: ChannelInfo, events: list, since_ms: int, until_ms: float) -> dict:
+        """取得したイベントから、期間内のメッセージを持つ dict を作る (画面の表示には影響しない)。"""
+        store = TimelineStore()
+        store.ingest(ch.room_id, events, live=False)
+        messages = [m for m in store.messages(ch.room_id) if since_ms <= m.timestamp <= until_ms]
+        return {"room_id": ch.room_id, **self._channel_dict(ch, messages)}
+
+    def _channel_dict(self, ch: ChannelInfo, messages: list[ChatMessage]) -> dict:
+        st = self.backend.structure
+        categories = {c.room_id: c.name for c in st.categories} if st else {}
+        return {
+            "name": ch.name,
+            "category": categories.get(ch.category_id),
+            "channel_pivot": ch.channel_pivot,
+            # このクライアントだけの表示と、送信中・送信失敗のものは履歴に含めない
+            "messages": [_message_dict(m) for m in messages
+                         if not m.is_local and m.send_state == SendState.SENT],
+        }
 
     def set_channel_pivot(self, value: str) -> bool:
         ch = self._current_channel()

@@ -88,6 +88,7 @@ class MatrixBackend(QObject):
     timeline_events = Signal(str, object)       # room_id, list[ParsedEvent] (ライブ)
     history_loaded = Signal(str, object, bool)  # room_id, list[ParsedEvent], reached_start
     history_failed = Signal(str, str)
+    range_loaded = Signal(int, object, str)     # request_id, list[ParsedEvent] (古い順), error
     event_fetched = Signal(str, str, object)    # room_id, event_id, ChatMessage|None
     # ---- 送信結果 ----
     send_result = Signal(str, str, str, str)    # room_id, txn_id, event_id, error("" なら成功)
@@ -768,6 +769,43 @@ class MatrixBackend(QObject):
             except Exception as e:  # noqa: BLE001  (読み込み中のまま固まらないように通知)
                 traceback.print_exc()
                 self.history_failed.emit(room_id, str(e))
+        self.submit(_do(), "履歴の読み込み")
+
+    def load_range(self, request_id: int, room_id: str, since_ms: int) -> None:
+        """最新から since_ms まで過去ログをたどる。チャット画面の読み込み位置は変えない。
+
+        期間より後の編集・削除・リアクションも反映できるよう、常に最新から読みます。
+        """
+        async def _do():
+            try:
+                client = self.client
+                assert client is not None
+                token, events = client.next_batch or "", []
+                while True:
+                    resp = await client.room_messages(
+                        room_id, start=token, direction=MessageDirection.back, limit=100)
+                    if self.client is not client:
+                        raise MatrixApiError("ログアウトしました")
+                    check(resp)
+                    ctx, older = self._ctx(), True
+                    for ev in resp.chunk:
+                        src = dict(getattr(ev, "source", {}) or {})
+                        if not src:
+                            continue
+                        src.setdefault("room_id", room_id)
+                        older = older and src.get("origin_server_ts", 0) < since_ms
+                        p = parse_event(src, room_id, ctx)
+                        if p is not None:
+                            events.append(p)
+                    # 1 ページ丸ごと期間より古くなるか、ルームの先頭に着いたら終わり
+                    if not resp.end or resp.end == token or (resp.chunk and older):
+                        break
+                    token = resp.end
+                events.reverse()
+                self.range_loaded.emit(request_id, events, "")
+            except Exception as e:  # noqa: BLE001  (呼び出し側が待ち続けないように必ず通知)
+                traceback.print_exc()
+                self.range_loaded.emit(request_id, [], str(e) or type(e).__name__)
         self.submit(_do(), "履歴の読み込み")
 
     def fetch_event(self, room_id: str, event_id: str) -> None:

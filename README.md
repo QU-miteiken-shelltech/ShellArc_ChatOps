@@ -36,6 +36,8 @@ chat.open_channel_pivot("project-42")          # その値のチャンネルを�
 | `channel_pivot_changed(str)` | 上の値が変わったときのシグナル (チャンネル切り替え・書き換え・ログアウト)。短時間の連続変更は最新の値にまとまることがある |
 | `set_channel_pivot(value) -> bool` | 開いているチャンネルの値を書き換える。`""` で未設定に戻す。チャンネルを開いていなければ `False` |
 | `open_channel_pivot(value) -> bool` | その値を持つチャンネルを開く。見つからなければ `False`。重複時は一覧の最も上 |
+| `chat_history() -> dict` | チャンネルごとのチャット履歴 (読み取り専用)。下の「チャット履歴」を参照 |
+| `load_chat_history(channel, since, until, callback=...) -> bool` | チャンネルと期間を指定してサーバーから読み込む |
 | `bottom_widget()` / `set_bottom_widget(w)` | 入力欄の下のウィジェット。`None` で外す |
 | `side_widget()` / `set_side_widget(w)` | 右サイドのウィジェット。`None` で外す |
 
@@ -53,7 +55,7 @@ chat.open_channel_pivot("project-42")          # その値のチャンネルを�
 
 ### channel_pivot
 
-チャンネルごとに 1 つ持つ文字列で、**動作中にライブラリと利用側アプリがやり取りする唯一のデータ**です。
+チャンネルごとに 1 つ持つ文字列で、ライブラリと利用側アプリの両方が読み書きできるデータです。
 値の意味は利用側が決めます (プロジェクト ID など)。ライブラリは解釈しません。
 
 - Matrix ルームの state `org.chatops.channel_pivot` に保存され、**そのチャンネルの参加者全員に共有**されます。
@@ -62,6 +64,55 @@ chat.open_channel_pivot("project-42")          # その値のチャンネルを�
   作成後は、チャンネル一覧で右クリック →「channel_pivot を設定…」から変更できます (Space のモデレーター以上)。
 - 書き換えには通常 Power Level 50 以上 (モデレーター) が必要です。失敗した場合はチャット画面に表示されます。
 - `set_channel_pivot` はサーバー経由で反映されます。反映されると `channel_pivot_changed` が届きます。
+
+### チャット履歴
+
+`chat.chat_history()` は、呼んだ時点の履歴を dict で返します。未ログイン・読み込み前は `{}` です。
+
+```python
+{
+    "!roomid:matrix.org": {
+        "name": "一般", "category": "テキストチャンネル", "channel_pivot": "project-42",
+        "messages": [   # 古い順
+            {"id": "$...", "sender": "@alice:matrix.org", "sender_name": "Alice",
+             "timestamp": 1797500000000, "body": "こんにちは", "msgtype": "m.text",
+             "reply_to": None, "edited": False, "encrypted": False,
+             "attachments": [], "reactions": {"👍": ["@bob:matrix.org"]}},
+        ],
+    },
+}
+```
+
+- キーはルーム ID です (チャンネル名は重複できるため)。`category` はカテゴリーが無ければ `None`。
+- **読み込み済みの分だけ**が入ります。起動時は各チャンネルの直近のみで、チャット画面で上にさかのぼると増えます。
+- 送信中・送信失敗のメッセージと、この端末だけに表示するメッセージは含みません。
+- `attachments` は名前・種類・サイズ・`mxc_url` だけで、ファイルの中身は含みません。
+
+#### チャンネルと期間を指定して読み込む
+
+```python
+from datetime import datetime
+
+def on_loaded(result, error):
+    if error:
+        print(error)
+        return
+    for m in result["messages"]:      # 期間内のメッセージ (古い順)
+        print(m["sender_name"], m["body"])
+
+chat.load_chat_history(
+    "project-42",                     # ルーム ID か channel_pivot
+    datetime(2026, 12, 1),            # いつから (省略で最初から)
+    datetime(2026, 12, 15, 23, 59, 59),  # いつまで (省略で最新まで)
+    callback=on_loaded,
+)
+```
+
+- 読み込み済みかどうかに関係なく、サーバーから取得します。チャット画面の表示は変わりません。
+- 非同期です。終わると `callback(result, error)` が 1 回呼ばれます。`result` は上の 1 チャンネル分に `"room_id"` を加えた dict です。
+- 両端の日時を含みます。`datetime(2026, 12, 15)` はその日の 0 時なので、その日を丸ごと含めるには上のように時刻を指定します。
+- 未ログインやチャンネルが見つからない場合は `False` を返し、`callback` は呼ばれません。
+- 最新から `since` までさかのぼるので、古い期間や `since` 省略では時間がかかります。
 
 ### 注入したウィジェット
 

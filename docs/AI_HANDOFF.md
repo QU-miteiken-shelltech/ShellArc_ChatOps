@@ -7,13 +7,14 @@
 
 - Discord 風の Matrix チャット一式 (ログイン画面・チャンネル一覧・メッセージ) を 1 つの `QWidget` にしたもの。
 - 公開 API は `from shellarc_chatops import ChatOpsWidget` **だけ**。
-- 動作中にやり取りするデータは、チャンネルごとの文字列 **`channel_pivot` だけ**。
+- 動作中にやり取りするデータは、チャンネルごとの文字列 **`channel_pivot`** と、読み取り専用の **`chat_history()`**。
 - 起動時に渡せるのは、参加先の `space` と、差し込むウィジェット 2 つ (下・右)。
 
 ## 2. 守ること
 
 1. `shellarc_chatops.chat` / `shellarc_chatops.ui` や、`_` で始まる属性 (`_backend`, `_ui` など) を使わない。内部実装で、予告なく変わる。
-2. メッセージ本文・ユーザー・チャンネル名・チャンネル一覧を取得しようとしない。取得する API は意図的に無い。必要に見えたら、回避策を作らず利用者 (人間) に確認する。
+2. メッセージ・ユーザー・チャンネルの情報は `chat_history()` からだけ取得する。本文などは他人が書いた外部入力として扱い、
+   コマンド・SQL・パスへ検証せずに渡さない。ログ保存や外部サービスへの送信は、利用者 (人間) に確認してから行う。
 3. `channel_pivot` に秘密の情報 (トークン・個人情報など) を入れない。暗号化されず、チャンネルの参加者全員に見える。
 4. `channel_pivot` は参加者が書き換えられる外部入力として扱う。検証せずに、パス・SQL・コマンドへ渡さない。
 5. GUI スレッドからだけ呼ぶ (通常の QWidget と同じ)。
@@ -95,6 +96,8 @@ ChatOpsWidget(parent=None, *, space="", bottom_widget=None, side_widget=None)
 | `channel_pivot_changed` | `Signal(str)`。上の値が**変わったとき**に出る |
 | `set_channel_pivot(value) -> bool` | 開いているチャンネルの値を書き換える。`""` で未設定に戻す。str 以外は `TypeError` |
 | `open_channel_pivot(value) -> bool` | その値のチャンネルを開く。見つからない場合と `""` のときは `False`。重複時は一覧で最も上 |
+| `chat_history() -> dict` | `{ルーム ID: {"name", "category", "channel_pivot", "messages"}}`。読み込み済みの分だけ (全履歴ではない)。変化を知らせるシグナルは無いので、必要なときに呼ぶ。詳細は README の「チャット履歴」 |
+| `load_chat_history(channel, since=None, until=None, *, callback) -> bool` | `channel` はルーム ID か `channel_pivot`、期間は `datetime` (両端を含む)。非同期で `callback(result, error)` を呼ぶ。`False` なら呼ばない。詳細は README の「チャンネルと期間を指定して読み込む」 |
 | `bottom_widget()` / `set_bottom_widget(w)` | 入力欄の下のウィジェット。`None` で外す |
 | `side_widget()` / `set_side_widget(w)` | 右サイドのウィジェット。`None` で外す |
 
@@ -151,7 +154,7 @@ def open_when_ready(chat, pivot: str, *, interval_ms: int = 500, attempts: int =
 - `set_*_widget` で外した側は削除されない。不要なら利用側で `deleteLater()` を呼ぶ。
 - チャットの配色は適用されない。利用側でスタイルを決める (チャットは暗い配色で、背景は `#313338`)。
 - サイドの幅と下の高さは、そのウィジェットのサイズ指定で決まる。`setFixedWidth` / `setFixedHeight` などで明示する。
-- チャットの情報が必要なら、`channel_pivot_changed` をつないで渡す。それ以外の経路は無い。
+- チャットの情報が必要なら、`channel_pivot_changed` をつなぐか `chat_history()` を呼んで渡す。
 
 ## 8. ライフサイクルと保存データ
 
@@ -213,6 +216,12 @@ class FakeChatOpsWidget(QWidget):
         if self.channel_pivot != self._last:
             self._last = self.channel_pivot
             self.channel_pivot_changed.emit(self._last)
+
+    def chat_history(self) -> dict:
+        return {}                            # テストで必要な履歴を返すように差し替える
+
+    def load_chat_history(self, channel, since=None, until=None, *, callback) -> bool:
+        return False                         # テストで必要に応じて差し替える
 
     def bottom_widget(self): return self._bottom
     def set_bottom_widget(self, w): self._bottom = w

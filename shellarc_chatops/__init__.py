@@ -3,7 +3,7 @@
     from shellarc_chatops import ChatOpsWidget
 
 公開 API は ChatOpsWidget だけです。利用側アプリとのデータのやり取りは、
-各チャンネルが持つ文字列属性 channel_pivot だけで行います。
+各チャンネルが持つ文字列属性 channel_pivot と、読み取り専用の chat_history() で行います。
 chat / ui サブパッケージは内部実装です。
 """
 
