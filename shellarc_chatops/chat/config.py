@@ -11,6 +11,8 @@ from pathlib import Path
 
 APP_NAME = "ChatOps"
 DEVICE_NAME = "ChatOps (PySide6)"
+# ブラウザログインの承認画面に出るリンク先 (認証サーバーへの登録に必須)
+CLIENT_URI = "https://github.com/QU-miteiken-shelltech/ShellArc_ChatOps"
 
 # ---- 接続先 ----------------------------------------------------------------
 HOMESERVER = "https://matrix-client.matrix.org"

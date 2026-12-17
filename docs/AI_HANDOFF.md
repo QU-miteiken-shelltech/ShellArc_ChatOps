@@ -158,7 +158,7 @@ def open_when_ready(chat, pivot: str, *, interval_ms: int = 500, attempts: int =
 - 生成するとすぐ、通信用のスレッドが動き、保存済みのログインがあれば自動で接続する。
 - `close()` や `hide()` では通信は止まらない。ウィジェットの破棄 (`deleteLater()`) かアプリの終了で止まる。
 - 1 プロセスに 1 つだけ作る。複数作ると同じログイン情報ファイルを共有し、互いに上書きする。
-- ログイン情報は `~/.config/chatops/session.json` に**平文**で保存される (権限 600)。
+- ログイン情報 (ブラウザログインでは更新用の refresh_token も) は `~/.config/chatops/session.json` に**平文**で保存される (権限 600)。
   場所は環境変数 `CHATOPS_CONFIG_DIR` で変えられる。**`shellarc_chatops` を import する前に**設定する。
   変えない場合、同じ PC でこのライブラリを使う他のアプリとログインを共有する。
 

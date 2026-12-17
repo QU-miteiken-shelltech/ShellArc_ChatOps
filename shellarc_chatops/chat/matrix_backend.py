@@ -20,6 +20,7 @@ import asyncio
 import mimetypes
 import os
 import threading
+import time
 import traceback
 from pathlib import Path
 from typing import Any, Awaitable
@@ -29,9 +30,9 @@ from nio import AsyncClient, AsyncClientConfig, ErrorResponse, LoginResponse, Sy
 from nio.api import MessageDirection
 from PySide6.QtCore import QObject, Signal
 
-from . import session_store
+from . import oauth, session_store
 from .config import (
-    CHANNEL_PIVOT_EVENT_TYPE, DEVICE_NAME, HISTORY_PAGE_SIZE, HOMESERVER, ROLES_EVENT_TYPE,
+    CHANNEL_PIVOT_EVENT_TYPE, CLIENT_URI, DEVICE_NAME, HISTORY_PAGE_SIZE, HOMESERVER, ROLES_EVENT_TYPE,
     SYNC_TIMELINE_LIMIT, SYNC_TIMEOUT_MS,
 )
 from .event_parser import ParseContext, parse_event
@@ -73,6 +74,7 @@ class MatrixBackend(QObject):
     # ---- 認証 ----
     login_succeeded = Signal(str, str)          # user_id, display_name
     login_failed = Signal(str)
+    browser_auth = Signal(str, str)             # ブラウザで開く URL, 確認コード
     logged_out = Signal()
     # ---- 構造 ----
     structure_changed = Signal(object)          # SpaceStructure
@@ -120,6 +122,12 @@ class MatrixBackend(QObject):
         self._sync_task: asyncio.Task | None = None
         self._refresh_handle: asyncio.TimerHandle | None = None
         self._running = False
+        # ブラウザログイン
+        self._auth: session_store.Session | None = None     # トークン更新に使う情報
+        self._auth_lock = asyncio.Lock()
+        self._refresh_task: asyncio.Task | None = None      # 実行中の更新
+        self._keepalive_task: asyncio.Task | None = None
+        self._browser_task: asyncio.Task | None = None
 
         self._loop = asyncio.new_event_loop()
         self._thread = threading.Thread(target=self._run_loop, name="matrix-asyncio", daemon=True)
@@ -151,8 +159,12 @@ class MatrixBackend(QObject):
 
         async def _stop():
             self._running = False
-            if self._sync_task:
-                self._sync_task.cancel()
+            for task in (self._sync_task, self._keepalive_task, self._browser_task):
+                if task:
+                    task.cancel()
+            # 更新の途中で終了すると新しい refresh_token を失うので、保存まで待つ
+            if self._refresh_task and not self._refresh_task.done():
+                await asyncio.wait([self._refresh_task], timeout=4)
             if self.client:
                 await self.client.close()
             if self._http:
@@ -168,26 +180,88 @@ class MatrixBackend(QObject):
     # 生 HTTP (nio に無い API 用: Space 階層 / whoami / 認証付きメディア)
     # ======================================================================
     async def raw(self, method: str, path: str, *, json_body: dict | None = None,
-                  params: dict | None = None, binary: bool = False) -> Any:
-        if self._http is None:
-            self._http = aiohttp.ClientSession(
-                connector=aiohttp.TCPConnector(ssl=ssl_context()), trust_env=True)
+                  params: dict | None = None, binary: bool = False,
+                  _retried: bool = False) -> Any:
+        http = self._http_session()
         headers = {}
         token = self.client.access_token if self.client else ""
         if token:
             headers["Authorization"] = f"Bearer {token}"
-        async with self._http.request(method, self.homeserver + path, json=json_body,
-                                      params=params, headers=headers) as r:
+        async with http.request(method, self.homeserver + path, json=json_body,
+                                params=params, headers=headers) as r:
             if binary and r.status < 400:
                 return await r.read()
             try:
                 data = await r.json(content_type=None)
             except Exception:
                 data = {}
-            if r.status >= 400:
-                raise MatrixApiError(data.get("error", f"HTTP {r.status}"),
-                                     data.get("errcode", ""), r.status)
-            return data
+            if r.status < 400:
+                return data
+            error = MatrixApiError(data.get("error", f"HTTP {r.status}"),
+                                   data.get("errcode", ""), r.status)
+        # 期限切れなら、トークンを更新して 1 回だけやり直す
+        if error.status == 401 and not _retried and await self._refresh_tokens(token):
+            return await self.raw(method, path, json_body=json_body, params=params,
+                                  binary=binary, _retried=True)
+        raise error
+
+    def _http_session(self) -> aiohttp.ClientSession:
+        if self._http is None:
+            self._http = aiohttp.ClientSession(
+                connector=aiohttp.TCPConnector(ssl=ssl_context()), trust_env=True)
+        return self._http
+
+    # ======================================================================
+    # トークンの更新 (ブラウザログインのみ)
+    # ======================================================================
+    async def _refresh_tokens(self, used_token: str) -> bool:
+        """used_token が失効した・しそうなときに呼ぶ。新しいトークンが使えるなら True。
+
+        更新情報が無い、または refresh_token が無効なら False。通信エラーは例外のまま送出します。
+        """
+        async with self._auth_lock:
+            auth, client = self._auth, self.client
+            if auth is None or client is None:
+                return False
+            if client.access_token != used_token:
+                return True         # 他の処理が更新済み
+            self._refresh_task = asyncio.ensure_future(self._do_refresh(auth, client))
+            return await asyncio.shield(self._refresh_task)
+
+    async def _do_refresh(self, auth: session_store.Session, client: AsyncClient) -> bool:
+        # 同じ PC の別プロセスが先に更新していたら、それを使う (古い refresh_token は使えない)
+        stored = session_store.load_session()
+        if (stored and stored.user_id == auth.user_id and stored.device_id == auth.device_id
+                and stored.refresh_token != auth.refresh_token
+                and stored.expires_at > time.time() + 60):
+            auth = self._auth = stored
+            client.access_token = stored.access_token
+            return True
+        try:
+            tokens = await oauth.refresh(self._http_session(), auth.token_endpoint,
+                                         auth.client_id, auth.refresh_token)
+        except oauth.OAuthError as e:
+            if e.dead:
+                return False
+            raise MatrixApiError(f"トークンを更新できませんでした: {e}", e.error, e.status) from e
+        auth.access_token = client.access_token = tokens.access_token
+        auth.refresh_token = tokens.refresh_token
+        auth.expires_at = time.time() + tokens.expires_in
+        session_store.update_session(
+            access_token=auth.access_token, refresh_token=auth.refresh_token,
+            expires_at=auth.expires_at)
+        return True
+
+    async def _keepalive(self) -> None:
+        """期限の 1 分前に更新する。スリープ中に進まないタイマーがあるので、時計で確認する。"""
+        while self._auth is not None and self.client is not None:
+            if time.time() >= self._auth.expires_at - 60:
+                try:
+                    if not await self._refresh_tokens(self.client.access_token):
+                        return      # 失効。同期ループが検知してログイン画面に戻す
+                except Exception as e:  # noqa: BLE001  (ネットワーク断など。次の回で再試行)
+                    print(f"トークンの更新に失敗: {e}")
+            await asyncio.sleep(15)
 
     # ======================================================================
     # 認証
@@ -198,6 +272,19 @@ class MatrixBackend(QObject):
     def login_token(self, access_token: str, space_ref: str) -> None:
         self.submit(self._login(user="", password=None, token=access_token, space_ref=space_ref))
 
+    def login_browser(self, space_ref: str) -> None:
+        async def _do():
+            self._browser_task = asyncio.current_task()
+            await self._login_browser(space_ref)
+        self.submit(_do(), "ブラウザログイン")
+
+    def cancel_browser_login(self) -> None:
+        def _cancel():
+            if self._browser_task and not self._browser_task.done():
+                self._browser_task.cancel()
+                self.login_failed.emit("ログインを中止しました")
+        self._loop.call_soon_threadsafe(_cancel)
+
     def restore(self, session: session_store.Session) -> None:
         self.submit(self._restore(session))
 
@@ -207,6 +294,10 @@ class MatrixBackend(QObject):
 
     def _reset_state(self) -> None:
         """前のログインの情報を捨てる (ログアウト・セッション失効・再ログイン時)。"""
+        self._auth = None
+        if self._keepalive_task is not None:
+            self._keepalive_task.cancel()
+            self._keepalive_task = None
         if self._refresh_handle is not None:
             self._refresh_handle.cancel()
             self._refresh_handle = None
@@ -241,6 +332,8 @@ class MatrixBackend(QObject):
         if self.fixed_space:
             space_ref = ""      # 利用者が選んだ Space としては記録しない
         try:
+            if token and token.startswith("mat_"):
+                raise MatrixApiError("このトークンは数分で失効します。「ブラウザでログイン」を使ってください")
             if token:
                 self.client = self._make_client()
                 self.client.access_token = token
@@ -263,10 +356,49 @@ class MatrixBackend(QObject):
             return
         await self._after_login(space_ref.strip())
 
+    async def _login_browser(self, space_ref: str) -> None:
+        self._reset_state()
+        self.client = None
+        space_ref = "" if self.fixed_space else space_ref.strip()
+        try:
+            http = self._http_session()
+            meta = await oauth.discover(http, self.homeserver)
+            client_id = await oauth.register(http, meta, DEVICE_NAME, CLIENT_URI)
+            device = await oauth.start_device(http, meta, client_id)
+            url = device.get("verification_uri_complete") or device["verification_uri"]
+            if not url.startswith("https://"):
+                raise oauth.OAuthError("認証サーバーが返した URL が不正です")
+            self.browser_auth.emit(url, device.get("user_code", ""))
+            tokens = await oauth.wait_tokens(http, meta, client_id, device)
+            expires_at = time.time() + tokens.expires_in
+            self.client = self._make_client()
+            self.client.access_token = tokens.access_token
+            who = await self.raw("GET", "/_matrix/client/v3/account/whoami")
+            self.client.restore_login(who["user_id"], who.get("device_id") or "", tokens.access_token)
+            self.user_id = who["user_id"]
+            self._auth = session_store.Session(
+                homeserver=self.homeserver, user_id=self.user_id,
+                device_id=who.get("device_id") or "", access_token=tokens.access_token,
+                space_id=space_ref, refresh_token=tokens.refresh_token, client_id=client_id,
+                token_endpoint=meta["token_endpoint"],
+                revocation_endpoint=meta["revocation_endpoint"], expires_at=expires_at)
+            session_store.save_session(self._auth)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001
+            self.client = None
+            self.login_failed.emit(f"ログインできませんでした: {e}")
+            return
+        self._keepalive_task = asyncio.ensure_future(self._keepalive())
+        await self._after_login(space_ref)
+
     async def _restore(self, s: session_store.Session) -> None:
         self.client = self._make_client(s.user_id)
         self.client.restore_login(s.user_id, s.device_id, s.access_token)
         self.user_id = s.user_id
+        if s.refresh_token:
+            self._auth = s
+            self._keepalive_task = asyncio.ensure_future(self._keepalive())
         try:
             await self._retry_transient(
                 lambda: self.raw("GET", "/_matrix/client/v3/account/whoami"))
@@ -275,6 +407,7 @@ class MatrixBackend(QObject):
             if getattr(e, "status", 0) == 401:
                 session_store.clear_session()
             self.client = None
+            self._reset_state()
             self.login_failed.emit(f"保存されたセッションを使えません。再ログインしてください ({e})")
             return
         await self._after_login(s.space_id)
@@ -315,7 +448,13 @@ class MatrixBackend(QObject):
             if self.client:
                 try:
                     # nio は接続できないと再試行し続けるので、時間を区切る
-                    await asyncio.wait_for(self.client.logout(), timeout=10)
+                    async with self._auth_lock:     # 更新中なら終わるのを待つ
+                        auth = self._auth
+                        if auth is not None:        # ブラウザログインは認証サーバー側で無効化する
+                            await oauth.revoke(self._http_session(), auth.revocation_endpoint,
+                                               auth.client_id, auth.refresh_token)
+                        else:
+                            await asyncio.wait_for(self.client.logout(), timeout=10)
                 except Exception:
                     pass
                 await self.client.close()
@@ -343,6 +482,7 @@ class MatrixBackend(QObject):
         first = True
         backoff = 2
         while self._running and self.client is not None:
+            used_token = self.client.access_token
             try:
                 resp = await self.client.sync(
                     timeout=0 if first else SYNC_TIMEOUT_MS,
@@ -359,6 +499,15 @@ class MatrixBackend(QObject):
             if not isinstance(resp, SyncResponse):
                 code = getattr(resp, "status_code", "")
                 if code in ("M_UNKNOWN_TOKEN", "M_MISSING_TOKEN"):
+                    try:
+                        refreshed = await self._refresh_tokens(used_token)
+                    except Exception as e:  # noqa: BLE001  (更新先に繋がらない。ログインは保つ)
+                        self.status.emit(f"接続が切れました。再接続します… ({e})")
+                        refreshed = True
+                    if refreshed:
+                        await asyncio.sleep(backoff)
+                        backoff = min(backoff * 2, 60)
+                        continue
                     session_store.clear_session()
                     self._running = False
                     self._reset_state()

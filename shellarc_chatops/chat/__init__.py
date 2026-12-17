@@ -4,6 +4,7 @@
     config.py         定数 (接続先は matrix.org 固定)
     models.py         データ構造 (ChatMessage / Role / SpaceStructure など)
     session_store.py  ログインセッションの保存
+    oauth.py          ブラウザログインとトークン更新
     matrix_backend.py nio クライアント・同期ループ・送受信 (asyncio 専用スレッド)
     space_service.py  サーバー/カテゴリー/チャンネル ⇔ Matrix Space の対応付け
     role_service.py   Discord 風ロール (独自 state) と Power Level の同期

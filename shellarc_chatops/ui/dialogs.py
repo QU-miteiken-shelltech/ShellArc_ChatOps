@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import sys
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor
+from PySide6.QtCore import Qt, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtWidgets import (
     QCheckBox, QColorDialog, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
     QListWidget, QListWidgetItem, QPlainTextEdit, QPushButton, QSpinBox, QStackedWidget, QTabWidget, QVBoxLayout,
@@ -50,6 +50,8 @@ class LoginPage(QWidget):
 
     login_password = Signal(str, str, str)   # user, password, space_ref
     login_token = Signal(str, str)           # token, space_ref
+    login_browser = Signal(str)              # space_ref
+    cancel_browser = Signal()
 
     def __init__(self, last_space: str = "", ask_space: bool = True, parent=None):
         super().__init__(parent)
@@ -74,12 +76,25 @@ class LoginPage(QWidget):
         lay.addSpacing(12)
 
         self.mode = QComboBox()
-        self.mode.addItems(["ユーザー名とパスワード", "アクセストークン"])
+        self.mode.addItems(["ブラウザでログイン (推奨)", "ユーザー名とパスワード", "アクセストークン"])
         self.mode.currentIndexChanged.connect(lambda i: self.stack.setCurrentIndex(i))
         lay.addWidget(_label("ログイン方法"))
         lay.addWidget(self.mode)
 
         self.stack = QStackedWidget()
+        web = QWidget()
+        wl = QVBoxLayout(web)
+        wl.setContentsMargins(0, 8, 0, 0)
+        web_hint = _label("ブラウザに確認コードを入力して承認するとログインします。Google などで登録したアカウントも使えます。\n"
+                          "ログアウトするまで、この端末ではログインしたままになります。", "DialogSub")
+        web_hint.setWordWrap(True)
+        self.auth_info = _label("", "DialogSub")
+        self.auth_info.setWordWrap(True)
+        self.auth_info.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        wl.addWidget(web_hint)
+        wl.addWidget(self.auth_info)
+        wl.addStretch(1)
+        self._waiting_browser = False
         pw = QWidget()
         pl = QVBoxLayout(pw)
         pl.setContentsMargins(0, 8, 0, 0)
@@ -98,11 +113,12 @@ class LoginPage(QWidget):
         self.token.setEchoMode(QLineEdit.Password)
         self.token.setPlaceholderText("syt_...")
         hint = _label("Element の 設定 → ヘルプと概要 → アクセストークン からコピーできます。\n"
-                      "パスワードログインが使えない場合 (SSO アカウントなど) に利用してください。", "DialogSub")
+                      "Element のトークンは数分で失効することがあります。通常は「ブラウザでログイン」を使ってください。", "DialogSub")
         hint.setWordWrap(True)
         tl.addWidget(_label("アクセストークン *"))
         tl.addWidget(self.token)
         tl.addWidget(hint)
+        self.stack.addWidget(web)
         self.stack.addWidget(pw)
         self.stack.addWidget(tk)
         lay.addWidget(self.stack)
@@ -131,10 +147,22 @@ class LoginPage(QWidget):
             edit.returnPressed.connect(self._go)
 
     def _go(self) -> None:
+        if self._waiting_browser:
+            if self.sender() is self.button:
+                self.cancel_browser.emit()
+            return
         if not self.button.isEnabled():
             return  # ログイン処理中
         space = self.space.text().strip()
         if self.mode.currentIndex() == 0:
+            self.set_busy(True)
+            self.login_browser.emit(space)
+            # 承認を待つ間は、同じボタンで中止できる
+            self._waiting_browser = True
+            self.mode.setEnabled(False)
+            self.button.setEnabled(True)
+            self.button.setText("中止")
+        elif self.mode.currentIndex() == 1:
             u, p = self.user.text().strip(), self.password.text()
             if not u or not p:
                 self.set_error("ユーザー名とパスワードを入力してください")
@@ -152,8 +180,16 @@ class LoginPage(QWidget):
     def set_busy(self, busy: bool) -> None:
         self.button.setEnabled(not busy)
         self.button.setText("ログイン中…" if busy else "ログイン")
+        self._waiting_browser = False
+        self.mode.setEnabled(not busy)
+        self.auth_info.setText("")
         if busy:
             self.status.setText("")
+
+    def show_browser_auth(self, url: str, code: str) -> None:
+        QDesktopServices.openUrl(QUrl(url))
+        self.auth_info.setText(f"開いたページで次の確認コードを入力して承認してください: {code}\n"
+                               f"開かない場合はこの URL を開いてください:\n{url}")
 
     def set_error(self, text: str) -> None:
         self.set_busy(False)

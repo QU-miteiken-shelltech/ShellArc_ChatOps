@@ -145,6 +145,9 @@ class ChatOpsWidget(QWidget):
                                     ask_space=not self._backend.fixed_space)
             self._login.login_password.connect(self._backend.login_password)
             self._login.login_token.connect(self._backend.login_token)
+            self._login.login_browser.connect(self._backend.login_browser)
+            self._login.cancel_browser.connect(self._backend.cancel_browser_login)
+            self._backend.browser_auth.connect(self._login.show_browser_auth)
             self._stack.addWidget(self._login)
         if error:
             self._login.set_error(error)
