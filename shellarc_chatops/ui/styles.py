@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import sys
 
 # ---- 配色 (Discord ダークテーマ準拠) ------------------------------------------
 BG_TERTIARY = "#1e1f22"     # 最も暗い (ユーザーパネル・入力の外側)
@@ -25,7 +26,9 @@ RED = "#f23f43"
 YELLOW = "#f0b232"
 MENTION_BG = "rgba(240, 178, 50, 0.10)"
 
-FONT_FAMILY = ("'gg sans', 'Noto Sans JP', 'Hiragino Sans', 'Yu Gothic UI', 'Meiryo UI', "
+# 先頭は OS に標準で入っているフォントにする (無いフォントが先頭だと Qt が警告を出し、探す時間もかかる)
+_OS_FONT = {"darwin": "'Hiragino Sans'", "win32": "'Yu Gothic UI'"}.get(sys.platform, "'Noto Sans CJK JP'")
+FONT_FAMILY = (f"{_OS_FONT}, 'Noto Sans JP', 'Meiryo UI', "
                "'Segoe UI', 'Noto Color Emoji', 'Segoe UI Emoji', 'Apple Color Emoji', sans-serif")
 
 AVATAR_COLORS = ["#5865f2", "#3ba55c", "#faa61a", "#ed4245", "#eb459e", "#747f8d", "#1abc9c", "#9b59b6"]
